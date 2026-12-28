@@ -138,6 +138,9 @@ ingestion gateway binds the authenticated credential to the tenant.
 **Acceptance:** sample requests generate queryable metrics, logs, and
 traces with consistent service identity.
 
+**Implementation plan:** see
+[`architecture/step-3-instrumented-sample-api.md`](architecture/step-3-instrumented-sample-api.md).
+
 ### Step 4 --- Connect observability backends
 
 -   Prometheus for metrics.
