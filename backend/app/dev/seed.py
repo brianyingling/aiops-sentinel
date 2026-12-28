@@ -40,7 +40,38 @@ OTHER_APP_ID = _id(102)
 DEMO_API_SERVICE_ID = _id(111)
 DEMO_WORKER_SERVICE_ID = _id(112)
 DEMO_INCIDENT_ID = _id(201)
-DEMO_REMEDIATION_ID = _id(301)
+# Pending remediation actions on the demo incident, one per scenario, so each can be tried on a fresh
+# seed. (A decided action stays decided: re-running the seed never resets it.)
+DEMO_REMEDIATION_ID = _id(301)  # for dev-approver to approve
+DEMO_REMEDIATION_FOR_OWNER_ID = _id(302)  # for dev-owner to approve
+DEMO_REMEDIATION_TO_REJECT_ID = _id(303)  # for rejecting
+REMEDIATIONS = [
+    # (id, label, action_type, parameters, risk_level, rationale)
+    (
+        DEMO_REMEDIATION_ID,
+        "pending remediation (approve as dev-approver)",
+        "scale_service",
+        {"replicas_delta": 1},
+        "medium",
+        "Seeded: for dev-approver to approve. Approving executes nothing.",
+    ),
+    (
+        DEMO_REMEDIATION_FOR_OWNER_ID,
+        "pending remediation (approve as dev-owner)",
+        "restart_service",
+        {"service": "checkout-worker"},
+        "low",
+        "Seeded: for dev-owner to approve. Approving executes nothing.",
+    ),
+    (
+        DEMO_REMEDIATION_TO_REJECT_ID,
+        "pending remediation (reject)",
+        "rollback_deployment",
+        {"to_version": "v41"},
+        "high",
+        "Seeded: for rejecting.",
+    ),
+]
 
 # (X-User-ID, organization, role). One member of Demo Org per role, plus an outsider who owns
 # Other Org, for trying cross-tenant access by hand.
@@ -161,19 +192,20 @@ def seed(db: Session) -> SeedResult:
         title="Elevated 5xx on checkout-api",
         severity="critical",
     )
-    _ensure(
-        db,
-        result,
-        RemediationAction,
-        DEMO_REMEDIATION_ID,
-        "pending remediation action",
-        tenant_id=DEMO_ORG_ID,
-        incident_id=DEMO_INCIDENT_ID,
-        action_type="scale_service",
-        parameters={"replicas_delta": 1},
-        rationale="Seeded example; approving it executes nothing.",
-        risk_level="medium",
-    )
+    for action_id, label, action_type, parameters, risk_level, rationale in REMEDIATIONS:
+        _ensure(
+            db,
+            result,
+            RemediationAction,
+            action_id,
+            label,
+            tenant_id=DEMO_ORG_ID,
+            incident_id=DEMO_INCIDENT_ID,
+            action_type=action_type,
+            parameters=parameters,
+            risk_level=risk_level,
+            rationale=rationale,
+        )
 
     db.commit()
     return result
@@ -193,7 +225,10 @@ def _summary(result: SeedResult) -> str:
         f"Demo application: {DEMO_APP_ID}",
         f"Demo services:    {DEMO_API_SERVICE_ID} (checkout-api), {DEMO_WORKER_SERVICE_ID} (checkout-worker)",
         f"Demo incident:    {DEMO_INCIDENT_ID}",
-        f"Pending remediation action: {DEMO_REMEDIATION_ID}",
+        "Pending remediation actions:",
+        f"  {DEMO_REMEDIATION_ID}  approve as dev-approver",
+        f"  {DEMO_REMEDIATION_FOR_OWNER_ID}  approve as dev-owner",
+        f"  {DEMO_REMEDIATION_TO_REJECT_ID}  reject (any approver or owner)",
     ]
     return "\n".join(lines)
 

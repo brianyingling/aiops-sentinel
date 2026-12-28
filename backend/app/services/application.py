@@ -4,38 +4,43 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from ..database.models import Application, Service
-from .base import BaseService
+from ..tenants.permissions import Permission
+from .base import TenantService
 from .errors import ConflictError, NotFoundError
 from .project import ProjectService
 
 
-class ApplicationService(BaseService):
-    def create(self, tenant_id: str, project_id: str, name: str, environment: str) -> Application:
+class ApplicationService(TenantService):
+    def create(self, project_id: str, name: str, environment: str) -> Application:
+        self._require(Permission.MANAGE_RESOURCES)
         # Raises NotFoundError if the project is missing or belongs to another organization.
-        ProjectService(self.db).get(tenant_id, project_id)
-        if self.find(tenant_id, name):
+        ProjectService(self.db, self.ctx).get(project_id)
+        if self.find(name):
             raise ConflictError("Application name already exists in this tenant")
-        row = Application(tenant_id=tenant_id, project_id=project_id, name=name, environment=environment)
+        row = Application(tenant_id=self.tenant_id, project_id=project_id, name=name, environment=environment)
         self.db.add(row)
         self.db.commit()
         self.db.refresh(row)
         return row
 
-    def find(self, tenant_id: str, name: str) -> Application | None:
-        return self.db.scalar(select(Application).where(Application.tenant_id == tenant_id, Application.name == name))
+    def find(self, name: str) -> Application | None:
+        self._require(Permission.READ)
+        return self.db.scalar(
+            select(Application).where(Application.tenant_id == self.tenant_id, Application.name == name)
+        )
 
-    def get(self, tenant_id: str, application_id: str) -> Application:
+    def get(self, application_id: str) -> Application:
+        self._require(Permission.READ)
         row = self.db.scalar(
-            select(Application).where(Application.id == application_id, Application.tenant_id == tenant_id)
+            select(Application).where(Application.id == application_id, Application.tenant_id == self.tenant_id)
         )
         if not row:
             raise NotFoundError("Application not found")
         return row
 
-    def list(
-        self, tenant_id: str, limit: int, offset: int, project_id: str | None = None
-    ) -> tuple[list[Application], int]:
-        stmt = select(Application).where(Application.tenant_id == tenant_id)
+    def list(self, limit: int, offset: int, project_id: str | None = None) -> tuple[list[Application], int]:
+        self._require(Permission.READ)
+        stmt = select(Application).where(Application.tenant_id == self.tenant_id)
         if project_id is not None:
             stmt = stmt.where(Application.project_id == project_id)
         # id breaks created_at ties so pages don't overlap or skip rows.
@@ -44,24 +49,26 @@ class ApplicationService(BaseService):
 
     # Services are components of one application, so they're managed here.
 
-    def create_service(self, tenant_id: str, application_id: str, name: str) -> Service:
-        self.get(tenant_id, application_id)
+    def create_service(self, application_id: str, name: str) -> Service:
+        self._require(Permission.MANAGE_RESOURCES)
+        self.get(application_id)
         exists = self.db.scalar(
             select(Service.id).where(Service.application_id == application_id, Service.name == name)
         )
         if exists:
             raise ConflictError("Service name already exists in this application")
-        row = Service(tenant_id=tenant_id, application_id=application_id, name=name)
+        row = Service(tenant_id=self.tenant_id, application_id=application_id, name=name)
         self.db.add(row)
         self.db.commit()
         self.db.refresh(row)
         return row
 
-    def list_services(self, tenant_id: str, application_id: str, limit: int, offset: int) -> tuple[list[Service], int]:
-        self.get(tenant_id, application_id)
+    def list_services(self, application_id: str, limit: int, offset: int) -> tuple[list[Service], int]:
+        self._require(Permission.READ)
+        self.get(application_id)
         stmt = (
             select(Service)
-            .where(Service.tenant_id == tenant_id, Service.application_id == application_id)
+            .where(Service.tenant_id == self.tenant_id, Service.application_id == application_id)
             .order_by(Service.created_at.desc(), Service.id.desc())
         )
         return self._paginate(stmt, limit, offset)

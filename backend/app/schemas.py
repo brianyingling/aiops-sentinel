@@ -2,6 +2,8 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .database.models import Role
+
 T = TypeVar("T")
 
 
@@ -20,6 +22,21 @@ class OrganizationOut(BaseModel):
     id: str
     name: str
     role: str  # the caller's role in this organization
+
+
+class MemberCreate(BaseModel):
+    user: str = Field(min_length=1, max_length=255, description="The member's X-User-ID (identity-provider subject)")
+    role: Role
+
+
+class MemberUpdate(BaseModel):
+    role: Role
+
+
+class MemberOut(BaseModel):
+    user_id: str
+    user: str
+    role: Role
 
 
 class ProjectCreate(BaseModel):

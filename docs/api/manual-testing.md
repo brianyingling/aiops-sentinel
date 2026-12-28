@@ -54,7 +54,9 @@ pp() { python3 -m json.tool; }                              # pretty-print JSON
 | Service `checkout-api` of `checkout-api` | `00000000-0000-4000-8000-000000000111` |
 | Service `checkout-worker` of `checkout-api` | `00000000-0000-4000-8000-000000000112` |
 | Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
-| Pending remediation action | `00000000-0000-4000-8000-000000000301` |
+| Pending remediation, to approve as `dev-approver` | `00000000-0000-4000-8000-000000000301` |
+| Pending remediation, to approve as `dev-owner` | `00000000-0000-4000-8000-000000000302` |
+| Pending remediation, to reject | `00000000-0000-4000-8000-000000000303` |
 
 ## 3. Who belongs where
 
@@ -118,20 +120,75 @@ Project names are unique per organization, application names per organization, a
 names per application. An application must name a `project_id` in the caller's organization;
 another organization's project gets `404`.
 
-## 7. Decide the seeded remediation
+## 7. Decide the seeded remediations
 
-The first decision succeeds; any later one returns `409 conflict`. Approval only records the
-decision and executes nothing.
+The seed creates three pending actions on the demo incident, one per scenario. Each can be
+decided once; any later decision returns `409 conflict`. Approval only records the decision
+and executes nothing. For fresh pending actions, reset (`docker compose down -v`) and seed again.
 
 ```bash
-R=00000000-0000-4000-8000-000000000301
-curl -s -X POST $API/remediations/$R/approve $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
-  -d '{"reason":"capacity looks short","approval_version":"1"}' | pp
-curl -s -X POST $API/remediations/$R/reject $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
-  -d '{"reason":"changed my mind","approval_version":"1"}' | pp     # 409
+J='Content-Type: application/json'
+
+# 1. An approver approves
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000301/approve $(hdr dev-approver $DEMO) \
+  -H "$J" -d '{"reason":"capacity looks short","approval_version":"1"}' | pp    # 200
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000301/reject $(hdr dev-approver $DEMO) \
+  -H "$J" -d '{"reason":"changed my mind","approval_version":"1"}' | pp        # 409: already decided
+
+# 2. An owner approves
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000302/approve $(hdr dev-owner $DEMO) \
+  -H "$J" -d '{"reason":"restart is low risk","approval_version":"1"}' | pp    # 200
+
+# 3. A rejection
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000303/reject $(hdr dev-approver $DEMO) \
+  -H "$J" -d '{"reason":"rollback is too risky right now","approval_version":"1"}' | pp   # 200
 ```
 
-## 8. Errors and pagination
+Roles without `decide_remediations` (admin, engineer, viewer) get `403` on any of these, pending
+or not; see section 8.
+
+## 8. Roles and permissions
+
+What each role may do is in [`docs/architecture/permissions.md`](../architecture/permissions.md).
+A member whose role lacks the permission gets `403 forbidden`, and a non-member still gets `404`.
+
+```bash
+# Viewers are read-only
+curl -s -X POST $API/projects $(hdr dev-viewer $DEMO) -H 'Content-Type: application/json' \
+  -d '{"name":"Nope"}' | pp                                                   # 403
+
+# Engineers build things but can't approve remediations
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000301/approve $(hdr dev-engineer $DEMO) \
+  -H 'Content-Type: application/json' -d '{"reason":"r","approval_version":"1"}' | pp   # 403
+
+# Approvers can raise incidents, but not create applications
+curl -s -X POST $API/incidents $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
+  -d "{\"application_id\":\"$APP\",\"title\":\"Checkout latency\"}" | pp      # 200
+curl -s -X POST $API/applications $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
+  -d "{\"name\":\"nope\",\"project_id\":\"$PROJ\"}" | pp                     # 403
+```
+
+### Members
+
+```bash
+curl -s $API/members $(hdr dev-viewer $DEMO) | pp                            # anyone in the org can list
+
+# Admins add, re-role and remove members (but can't grant or touch the owner role)
+curl -s -X POST $API/members $(hdr dev-admin $DEMO) -H 'Content-Type: application/json' \
+  -d '{"user":"dev-carol","role":"engineer"}' | pp                           # 200; note the user_id
+curl -s -X POST $API/members $(hdr dev-admin $DEMO) -H 'Content-Type: application/json' \
+  -d '{"user":"dev-dave","role":"owner"}' | pp                               # 403: owners only
+
+CAROL=$(curl -s $API/members $(hdr dev-admin $DEMO) | python3 -c \
+  'import json,sys; print(next(m["user_id"] for m in json.load(sys.stdin)["items"] if m["user"]=="dev-carol"))')
+curl -s -X PATCH $API/members/$CAROL $(hdr dev-admin $DEMO) -H 'Content-Type: application/json' \
+  -d '{"role":"viewer"}' | pp                                                 # 200
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE $API/members/$CAROL $(hdr dev-admin $DEMO)   # 204
+```
+
+The last owner can't be demoted or removed (`409 conflict`). Add a second owner first.
+
+## 9. Errors and pagination
 
 ```bash
 curl -s $API/applications | pp                                              # 401: no X-User-ID
@@ -147,7 +204,7 @@ fields; fill them in with the values above and use **Try it out**.
 
 ## Current limitations
 
-- **Roles are stored but not enforced yet.** `dev-viewer` can currently create applications and
-  approve remediations. This changes when role checks land.
+- **One role per person per organization.** See the
+  [permission table](../architecture/permissions.md) for what each role allows.
 - **Identity is a dev placeholder.** The API trusts `X-User-ID` and creates any user it hasn't
   seen. Never expose this stack beyond your machine.
