@@ -54,7 +54,9 @@ pp() { python3 -m json.tool; }                              # pretty-print JSON
 | Service `checkout-api` of `checkout-api` | `00000000-0000-4000-8000-000000000111` |
 | Service `checkout-worker` of `checkout-api` | `00000000-0000-4000-8000-000000000112` |
 | Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
-| Pending remediation action | `00000000-0000-4000-8000-000000000301` |
+| Pending remediation, to approve as `dev-approver` | `00000000-0000-4000-8000-000000000301` |
+| Pending remediation, to approve as `dev-owner` | `00000000-0000-4000-8000-000000000302` |
+| Pending remediation, to reject | `00000000-0000-4000-8000-000000000303` |
 
 ## 3. Who belongs where
 
@@ -118,18 +120,32 @@ Project names are unique per organization, application names per organization, a
 names per application. An application must name a `project_id` in the caller's organization;
 another organization's project gets `404`.
 
-## 7. Decide the seeded remediation
+## 7. Decide the seeded remediations
 
-The first decision succeeds; any later one returns `409 conflict`. Approval only records the
-decision and executes nothing.
+The seed creates three pending actions on the demo incident, one per scenario. Each can be
+decided once; any later decision returns `409 conflict`. Approval only records the decision
+and executes nothing. For fresh pending actions, reset (`docker compose down -v`) and seed again.
 
 ```bash
-R=00000000-0000-4000-8000-000000000301
-curl -s -X POST $API/remediations/$R/approve $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
-  -d '{"reason":"capacity looks short","approval_version":"1"}' | pp
-curl -s -X POST $API/remediations/$R/reject $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
-  -d '{"reason":"changed my mind","approval_version":"1"}' | pp     # 409
+J='Content-Type: application/json'
+
+# 1. An approver approves
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000301/approve $(hdr dev-approver $DEMO) \
+  -H "$J" -d '{"reason":"capacity looks short","approval_version":"1"}' | pp    # 200
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000301/reject $(hdr dev-approver $DEMO) \
+  -H "$J" -d '{"reason":"changed my mind","approval_version":"1"}' | pp        # 409: already decided
+
+# 2. An owner approves
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000302/approve $(hdr dev-owner $DEMO) \
+  -H "$J" -d '{"reason":"restart is low risk","approval_version":"1"}' | pp    # 200
+
+# 3. A rejection
+curl -s -X POST $API/remediations/00000000-0000-4000-8000-000000000303/reject $(hdr dev-approver $DEMO) \
+  -H "$J" -d '{"reason":"rollback is too risky right now","approval_version":"1"}' | pp   # 200
 ```
+
+Roles without `decide_remediations` (admin, engineer, viewer) get `403` on any of these, pending
+or not; see section 8.
 
 ## 8. Roles and permissions
 

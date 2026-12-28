@@ -7,7 +7,9 @@ from app.dev.seed import (
     DEMO_APP_ID,
     DEMO_ORG_ID,
     DEMO_PROJECT_ID,
+    DEMO_REMEDIATION_FOR_OWNER_ID,
     DEMO_REMEDIATION_ID,
+    DEMO_REMEDIATION_TO_REJECT_ID,
     MEMBERS,
     OTHER_APP_ID,
     OTHER_ORG_ID,
@@ -86,3 +88,26 @@ def test_seeded_project_and_services(client, seeded):
     assert client.get(f"/api/v1/applications/{DEMO_APP_ID}", headers=h).json()["project_id"] == DEMO_PROJECT_ID
     services = client.get(f"/api/v1/applications/{DEMO_APP_ID}/services", headers=h).json()["items"]
     assert sorted(s["name"] for s in services) == ["checkout-api", "checkout-worker"]
+
+
+def test_each_seeded_remediation_scenario_works(client, seeded):
+    decision = {"reason": "seed scenario", "approval_version": "1"}
+    url = "/api/v1/remediations/{}/{}"
+    # Permission is checked first, so roles without it get 403 even on pending actions.
+    r = client.post(
+        url.format(DEMO_REMEDIATION_FOR_OWNER_ID, "approve"), json=decision, headers=_as("dev-engineer", DEMO_ORG_ID)
+    )
+    assert r.status_code == 403
+    r = client.post(
+        url.format(DEMO_REMEDIATION_FOR_OWNER_ID, "approve"), json=decision, headers=_as("dev-owner", DEMO_ORG_ID)
+    )
+    assert r.status_code == 200 and r.json()["status"] == "approved"
+    r = client.post(
+        url.format(DEMO_REMEDIATION_TO_REJECT_ID, "reject"), json=decision, headers=_as("dev-approver", DEMO_ORG_ID)
+    )
+    assert r.status_code == 200 and r.json()["status"] == "rejected"
+    # Once decided, a second decision conflicts.
+    r = client.post(
+        url.format(DEMO_REMEDIATION_TO_REJECT_ID, "approve"), json=decision, headers=_as("dev-owner", DEMO_ORG_ID)
+    )
+    assert r.status_code == 409

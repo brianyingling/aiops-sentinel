@@ -61,7 +61,9 @@ writes, tenant isolation, remediation decisions and error cases), see
 | Application `checkout-api` (in Storefront) | `00000000-0000-4000-8000-000000000101` |
 | Services of `checkout-api` | `checkout-api` `…000111`, `checkout-worker` `…000112` |
 | Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
-| Pending remediation action | `00000000-0000-4000-8000-000000000301` |
+| Pending remediation, to approve as `dev-approver` | `00000000-0000-4000-8000-000000000301` |
+| Pending remediation, to approve as `dev-owner` | `00000000-0000-4000-8000-000000000302` |
+| Pending remediation, to reject | `00000000-0000-4000-8000-000000000303` |
 
 ```bash
 DEMO=00000000-0000-4000-8000-000000000001
