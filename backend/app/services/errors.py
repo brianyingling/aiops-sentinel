@@ -1,5 +1,5 @@
 class ServiceError(Exception):
-    """Base class for domain errors raised by services; mapped to HTTP responses in main.py."""
+    """Base class for domain errors raised by services; rendered by app.api.errors."""
 
     status_code = 400
 
