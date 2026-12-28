@@ -69,7 +69,9 @@ curl http://localhost:8000/api/v1/applications -H 'X-User-ID: dev-viewer' -H "X-
 curl http://localhost:8000/api/v1/applications -H 'X-User-ID: dev-outsider' -H "X-Organization-ID: $DEMO"   # 404
 ```
 
-Roles are stored but not enforced yet, so every member can currently do everything.
+Each seeded user has a different role, and roles are enforced: for example, `dev-viewer` gets
+`403` creating anything, and only `dev-approver` and `dev-owner` can decide remediations. See
+[`docs/architecture/permissions.md`](docs/architecture/permissions.md) for the full table.
 Re-running the seed doesn't reset rows you've changed (e.g. an approved remediation); to start
 over, run `docker compose down -v`, then `up` and seed again.
 
@@ -78,7 +80,10 @@ over, run `docker compose down -v`, then `up` and seed again.
 - FastAPI API with organization, application, incident, evidence and approval endpoints.
 - SQLAlchemy models and Alembic migrations.
 - Organizations, users and role-bearing memberships; every query is scoped to the caller's
-  organization (starter guard, not a complete security boundary).
+  organization (starter guard, not a complete security boundary), and the database rejects
+  cross-tenant links.
+- Role-based permissions (owner, admin, engineer, approver, viewer) enforced in the service
+  layer; see [`docs/architecture/permissions.md`](docs/architecture/permissions.md).
 - Docker Compose for API, PostgreSQL, Prometheus, and OpenTelemetry Collector.
 - Example OpenTelemetry Collector pipeline.
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
@@ -129,6 +134,7 @@ This is a scaffold, not a production-ready SaaS. Before production:
 
 - `POST /api/v1/organizations` (caller becomes owner)
 - `GET /api/v1/organizations` (caller's organizations and role in each)
+- `GET /api/v1/members`, `POST /api/v1/members`, `PATCH /api/v1/members/{user_id}`, `DELETE /api/v1/members/{user_id}`
 - `POST /api/v1/projects`, `GET /api/v1/projects`, `GET /api/v1/projects/{project_id}`
 - `POST /api/v1/applications` (requires `project_id`)
 - `GET /api/v1/applications` (optional `?project_id=` filter)
