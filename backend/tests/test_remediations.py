@@ -4,7 +4,7 @@ import pytest
 
 from app.database.models import RemediationAction
 from app.database.session import SessionLocal
-from tests.conftest import as_tenant
+from tests.conftest import as_tenant, create_app
 
 DECISION = {"reason": "looks safe", "approval_version": "1"}
 
@@ -12,7 +12,7 @@ DECISION = {"reason": "looks safe", "approval_version": "1"}
 @pytest.fixture()
 def pending_action(client):
     h = as_tenant("t-rem")
-    app_id = client.post("/api/v1/applications", json={"name": f"svc-{uuid.uuid4()}"}, headers=h).json()["id"]
+    app_id = create_app(client, h, f"svc-{uuid.uuid4()}").json()["id"]
     inc_id = client.post("/api/v1/incidents", json={"application_id": app_id, "title": "x"}, headers=h).json()["id"]
     with SessionLocal() as db:
         action = RemediationAction(

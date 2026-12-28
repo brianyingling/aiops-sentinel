@@ -1,6 +1,6 @@
 import pytest
 
-from tests.conftest import as_tenant
+from tests.conftest import as_tenant, create_app
 
 
 def _error(r, status, code):
@@ -27,12 +27,12 @@ def test_service_not_found_error_shape(client):
 
 def test_service_conflict_error_shape(client):
     h = as_tenant("t-err-dup")
-    client.post("/api/v1/applications", json={"name": "same"}, headers=h)
-    _error(client.post("/api/v1/applications", json={"name": "same"}, headers=h), 409, "conflict")
+    create_app(client, h, "same")
+    _error(create_app(client, h, "same"), 409, "conflict")
 
 
 def test_validation_error_shape(client):
-    r = client.post("/api/v1/applications", json={"name": ""}, headers=as_tenant("t-err"))
+    r = create_app(client, as_tenant("t-err"), "")
     err = _error(r, 422, "validation_error")
     assert err["details"][0]["loc"] == ["body", "name"]
     assert set(err["details"][0]) == {"loc", "msg", "type"}  # no raw input echoed back
@@ -66,7 +66,7 @@ def five_apps(client):
     h = as_tenant("t-page")
     if client.get("/api/v1/applications", headers=h).json()["total"] == 0:
         for i in range(5):
-            assert client.post("/api/v1/applications", json={"name": f"app-{i}"}, headers=h).status_code == 200
+            assert create_app(client, h, f"app-{i}").status_code == 200
     return h
 
 
@@ -103,7 +103,7 @@ def test_limit_max_is_accepted(client, five_apps):
 
 def test_incidents_are_paginated(client):
     h = as_tenant("t-page-inc")
-    app_id = client.post("/api/v1/applications", json={"name": "svc"}, headers=h).json()["id"]
+    app_id = create_app(client, h, "svc").json()["id"]
     for i in range(3):
         client.post("/api/v1/incidents", json={"application_id": app_id, "title": f"i{i}"}, headers=h)
     body = client.get("/api/v1/incidents?limit=2", headers=h).json()

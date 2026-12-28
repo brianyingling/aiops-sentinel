@@ -6,6 +6,7 @@ from app.dev import seed as dev_seed
 from app.dev.seed import (
     DEMO_APP_ID,
     DEMO_ORG_ID,
+    DEMO_PROJECT_ID,
     DEMO_REMEDIATION_ID,
     MEMBERS,
     OTHER_APP_ID,
@@ -77,3 +78,11 @@ def test_seeded_remediation_can_be_decided(client, seeded):
         headers=_as("dev-approver", DEMO_ORG_ID),
     )
     assert r.status_code == 200 and r.json()["status"] == "approved"
+
+
+def test_seeded_project_and_services(client, seeded):
+    h = _as("dev-viewer", DEMO_ORG_ID)
+    assert client.get(f"/api/v1/projects/{DEMO_PROJECT_ID}", headers=h).json()["name"] == "Storefront"
+    assert client.get(f"/api/v1/applications/{DEMO_APP_ID}", headers=h).json()["project_id"] == DEMO_PROJECT_ID
+    services = client.get(f"/api/v1/applications/{DEMO_APP_ID}/services", headers=h).json()["items"]
+    assert sorted(s["name"] for s in services) == ["checkout-api", "checkout-worker"]

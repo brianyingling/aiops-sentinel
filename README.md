@@ -12,18 +12,22 @@ human-gated LangGraph investigation skeleton.
 3. Open:
    - API docs: http://localhost:8000/docs
    - Prometheus: http://localhost:9090
-4. Create an organization (you become its owner), then an application inside it:
+4. Create an organization (you become its owner), a project in it, then an application:
 
 ```bash
-ORG_ID=$(curl -s -X POST http://localhost:8000/api/v1/organizations \
-  -H 'Content-Type: application/json' -H 'X-User-ID: dev-alice' \
-  -d '{"name":"Demo Org"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+H='X-User-ID: dev-alice'
+ORG_ID=$(curl -s -X POST http://localhost:8000/api/v1/organizations -H "$H" \
+  -H 'Content-Type: application/json' -d '{"name":"Demo Org"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 
-curl -X POST http://localhost:8000/api/v1/applications \
+PROJECT_ID=$(curl -s -X POST http://localhost:8000/api/v1/projects -H "$H" -H "X-Organization-ID: $ORG_ID" \
+  -H 'Content-Type: application/json' -d '{"name":"Storefront"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+
+curl -X POST http://localhost:8000/api/v1/applications -H "$H" -H "X-Organization-ID: $ORG_ID" \
   -H 'Content-Type: application/json' \
-  -H 'X-User-ID: dev-alice' -H "X-Organization-ID: $ORG_ID" \
-  -d '{"name":"demo-api","environment":"development"}'
+  -d "{\"name\":\"demo-api\",\"environment\":\"development\",\"project_id\":\"$PROJECT_ID\"}"
 ```
+
+Or skip this and use the [seed data](#development-seed-data).
 
 Identity is a **local-development placeholder only**. The API trusts the `X-User-ID`
 header and creates a user the first time it sees one. `X-Organization-ID` picks which of
@@ -53,7 +57,9 @@ writes, tenant isolation, remediation decisions and error cases), see
 | Other Org (`X-Organization-ID`) | `00000000-0000-4000-8000-000000000002` |
 | Demo Org members, one per role | `dev-owner`, `dev-admin`, `dev-engineer`, `dev-viewer`, `dev-approver` |
 | Owner of Other Org, for cross-tenant checks | `dev-outsider` |
-| Application `checkout-api` (Demo Org) | `00000000-0000-4000-8000-000000000101` |
+| Project `Storefront` (Demo Org) | `00000000-0000-4000-8000-000000000011` |
+| Application `checkout-api` (in Storefront) | `00000000-0000-4000-8000-000000000101` |
+| Services of `checkout-api` | `checkout-api` `…000111`, `checkout-worker` `…000112` |
 | Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
 | Pending remediation action | `00000000-0000-4000-8000-000000000301` |
 
@@ -123,9 +129,11 @@ This is a scaffold, not a production-ready SaaS. Before production:
 
 - `POST /api/v1/organizations` (caller becomes owner)
 - `GET /api/v1/organizations` (caller's organizations and role in each)
-- `POST /api/v1/applications`
-- `GET /api/v1/applications`
+- `POST /api/v1/projects`, `GET /api/v1/projects`, `GET /api/v1/projects/{project_id}`
+- `POST /api/v1/applications` (requires `project_id`)
+- `GET /api/v1/applications` (optional `?project_id=` filter)
 - `GET /api/v1/applications/{application_id}`
+- `POST /api/v1/applications/{application_id}/services`, `GET /api/v1/applications/{application_id}/services`
 - `POST /api/v1/incidents`
 - `GET /api/v1/incidents`
 - `GET /api/v1/incidents/{incident_id}`
