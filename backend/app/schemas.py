@@ -22,7 +22,19 @@ class OrganizationOut(BaseModel):
     role: str  # the caller's role in this organization
 
 
+class ProjectCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ProjectOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+
+
 class ApplicationCreate(BaseModel):
+    project_id: str = Field(min_length=1, max_length=36)
     name: str = Field(min_length=1, max_length=200)
     environment: str = Field(default="production", max_length=40)
 
@@ -31,8 +43,21 @@ class ApplicationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    project_id: str
     name: str
     environment: str
+
+
+class ServiceCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class ServiceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    application_id: str
+    name: str
 
 
 class IncidentCreate(BaseModel):

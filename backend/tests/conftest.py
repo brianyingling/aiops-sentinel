@@ -54,3 +54,22 @@ def as_tenant(name: str) -> dict:
         assert r.status_code == 200, r.text
         _tenants[name] = {**user, "X-Organization-ID": r.json()["id"]}
     return dict(_tenants[name])
+
+
+_projects: dict[str, str] = {}
+
+
+def project_id(headers: dict) -> str:
+    """A project in the headers' organization, created on first use and reused after."""
+    org = headers["X-Organization-ID"]
+    if org not in _projects:
+        r = TestClient(app).post("/api/v1/projects", json={"name": "Test Project"}, headers=headers)
+        assert r.status_code == 200, r.text
+        _projects[org] = r.json()["id"]
+    return _projects[org]
+
+
+def create_app(client, headers: dict, name: str, **fields):
+    """POST an application into the organization's test project; returns the response."""
+    payload = {"name": name, "project_id": project_id(headers), **fields}
+    return client.post("/api/v1/applications", json=payload, headers=headers)

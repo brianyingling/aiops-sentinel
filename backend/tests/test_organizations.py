@@ -6,7 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.database.models import Application, Membership, Role, User
 from app.database.session import SessionLocal
-from tests.conftest import as_tenant, as_user
+from tests.conftest import as_tenant, as_user, create_app
 
 
 def _uid() -> str:
@@ -87,7 +87,7 @@ def test_data_is_scoped_to_the_selected_organization(client):
     org_a = client.post("/api/v1/organizations", json={"name": "A"}, headers=user).json()["id"]
     org_b = client.post("/api/v1/organizations", json={"name": "B"}, headers=user).json()["id"]
     in_a, in_b = {**user, "X-Organization-ID": org_a}, {**user, "X-Organization-ID": org_b}
-    client.post("/api/v1/applications", json={"name": "only-in-a"}, headers=in_a)
+    create_app(client, in_a, "only-in-a")
     assert [a["name"] for a in client.get("/api/v1/applications", headers=in_a).json()["items"]] == ["only-in-a"]
     assert client.get("/api/v1/applications", headers=in_b).json()["items"] == []
 
@@ -96,7 +96,7 @@ def test_remediation_decision_records_the_acting_user(client):
     from app.database.models import RemediationAction
 
     h = as_tenant("org-approver")
-    app_id = client.post("/api/v1/applications", json={"name": "svc"}, headers=h).json()["id"]
+    app_id = create_app(client, h, "svc").json()["id"]
     inc_id = client.post("/api/v1/incidents", json={"application_id": app_id, "title": "x"}, headers=h).json()["id"]
     with SessionLocal() as db:
         action = RemediationAction(
@@ -117,7 +117,7 @@ def test_remediation_decision_records_the_acting_user(client):
 
 def test_tenant_id_must_reference_an_organization():
     with SessionLocal() as db:
-        db.add(Application(tenant_id="no-such-org", name="orphan"))
+        db.add(Application(tenant_id="no-such-org", project_id="no-such-project", name="orphan"))
         with pytest.raises(IntegrityError):
             db.commit()
 

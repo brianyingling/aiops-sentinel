@@ -21,6 +21,7 @@ missing. For a clean slate (for example after approving the seeded remediation),
 | Symptom | Cause and fix |
 |---|---|
 | `Refusing to seed: APP_ENV is 'production'` | The `api` container was created before `APP_ENV` was added to `docker-compose.yml`, or `APP_ENV` is set to something else in your shell or `.env`. Recreate it with `docker compose up -d`, then seed again. `docker compose exec api printenv APP_ENV` should print `development`. |
+| Seeded `checkout-api` shows a different `project_id` than the table below | Your database predates projects: migration `0003` moved existing applications into a `Default` project. That's expected, and seeding still adds `Storefront`. For the exact ids below, reset with `docker compose down -v` and seed again. |
 | API container exits with `Revision 0002 needs empty tenant-scoped tables` | The database holds data from before organizations existed. Reset with `docker compose down -v`. |
 | `Bind for 0.0.0.0:5432 failed: port is already allocated` | Another container or local Postgres is using the port. `docker ps` shows which container. |
 
@@ -31,6 +32,8 @@ Run once per terminal (works in zsh and bash):
 ```bash
 API=http://localhost:8000/api/v1
 DEMO=00000000-0000-4000-8000-000000000001     # Demo Org
+PROJ=00000000-0000-4000-8000-000000000011     # Storefront project in Demo Org
+APP=00000000-0000-4000-8000-000000000101      # checkout-api
 OTHER=00000000-0000-4000-8000-000000000002    # Other Org
 hdr() { echo "-H X-User-ID:$1 -H X-Organization-ID:$2"; }   # usage: $(hdr dev-viewer $DEMO)
 pp() { python3 -m json.tool; }                              # pretty-print JSON
@@ -44,8 +47,12 @@ pp() { python3 -m json.tool; }                              # pretty-print JSON
 | Other Org | `00000000-0000-4000-8000-000000000002` |
 | Demo Org members, one per role | `dev-owner`, `dev-admin`, `dev-engineer`, `dev-viewer`, `dev-approver` |
 | Owner of Other Org | `dev-outsider` |
-| Application `checkout-api` (Demo Org) | `00000000-0000-4000-8000-000000000101` |
-| Application `other-org-api` (Other Org) | `00000000-0000-4000-8000-000000000102` |
+| Project `Storefront` (Demo Org) | `00000000-0000-4000-8000-000000000011` |
+| Project `Other Project` (Other Org) | `00000000-0000-4000-8000-000000000012` |
+| Application `checkout-api` (Storefront) | `00000000-0000-4000-8000-000000000101` |
+| Application `other-org-api` (Other Project) | `00000000-0000-4000-8000-000000000102` |
+| Service `checkout-api` of `checkout-api` | `00000000-0000-4000-8000-000000000111` |
+| Service `checkout-worker` of `checkout-api` | `00000000-0000-4000-8000-000000000112` |
 | Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
 | Pending remediation action | `00000000-0000-4000-8000-000000000301` |
 
@@ -62,8 +69,10 @@ done
 ## 4. Read seeded data as a Demo Org member
 
 ```bash
-curl -s $API/applications $(hdr dev-viewer $DEMO) | pp
-curl -s $API/applications/00000000-0000-4000-8000-000000000101 $(hdr dev-viewer $DEMO) | pp
+curl -s $API/projects $(hdr dev-viewer $DEMO) | pp
+curl -s "$API/applications?project_id=$PROJ" $(hdr dev-viewer $DEMO) | pp
+curl -s $API/applications/$APP $(hdr dev-viewer $DEMO) | pp
+curl -s $API/applications/$APP/services $(hdr dev-viewer $DEMO) | pp
 curl -s $API/incidents $(hdr dev-viewer $DEMO) | pp
 ```
 
@@ -76,6 +85,8 @@ Each of these should return `404` with the standard error format
 curl -s $API/applications $(hdr dev-outsider $DEMO) | pp                                        # not a member of Demo Org
 curl -s $API/applications/00000000-0000-4000-8000-000000000101 $(hdr dev-outsider $OTHER) | pp  # Demo's app, from Other Org
 curl -s $API/applications/00000000-0000-4000-8000-000000000102 $(hdr dev-viewer $OTHER) | pp    # Demo member trying Other Org
+curl -s $API/applications/$APP/services $(hdr dev-outsider $OTHER) | pp                         # Demo's services, from Other Org
+curl -s $API/projects/$PROJ $(hdr dev-outsider $OTHER) | pp                                     # Demo's project, from Other Org
 ```
 
 Control case: the outsider can see their own organization's application.
@@ -89,14 +100,23 @@ curl -s $API/applications/00000000-0000-4000-8000-000000000102 $(hdr dev-outside
 These change your database, and re-running the seed won't undo them.
 
 ```bash
+curl -s -X POST $API/projects $(hdr dev-engineer $DEMO) -H 'Content-Type: application/json' \
+  -d '{"name":"Payments"}' | pp
+
 curl -s -X POST $API/applications $(hdr dev-engineer $DEMO) -H 'Content-Type: application/json' \
-  -d '{"name":"payments-api","environment":"staging"}' | pp
+  -d "{\"name\":\"payments-api\",\"environment\":\"staging\",\"project_id\":\"$PROJ\"}" | pp
+
+curl -s -X POST $API/applications/$APP/services $(hdr dev-engineer $DEMO) -H 'Content-Type: application/json' \
+  -d '{"name":"checkout-cron"}' | pp
 
 curl -s -X POST $API/incidents/00000000-0000-4000-8000-000000000201/evidence $(hdr dev-engineer $DEMO) \
   -H 'Content-Type: application/json' -d '{"evidence_type":"log","summary":"502s from upstream"}' | pp
 ```
 
-Creating `payments-api` a second time returns `409 conflict`.
+Creating the same project, application or service name a second time returns `409 conflict`.
+Project names are unique per organization, application names per organization, and service
+names per application. An application must name a `project_id` in the caller's organization;
+another organization's project gets `404`.
 
 ## 7. Decide the seeded remediation
 

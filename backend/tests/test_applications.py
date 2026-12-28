@@ -1,4 +1,4 @@
-from tests.conftest import as_tenant
+from tests.conftest import as_tenant, create_app, project_id
 
 
 def test_healthz(client):
@@ -10,22 +10,21 @@ def test_missing_tenant_is_rejected(client):
 
 
 def test_create_and_list_application(client):
-    r = client.post(
-        "/api/v1/applications", json={"name": "api", "environment": "staging"}, headers=as_tenant("t-create")
-    )
+    r = create_app(client, as_tenant("t-create"), "api", environment="staging")
     assert r.status_code == 200
+    assert r.json()["project_id"] == project_id(as_tenant("t-create"))
     listed = client.get("/api/v1/applications", headers=as_tenant("t-create")).json()
     assert [a["name"] for a in listed["items"]] == ["api"]
 
 
 def test_duplicate_name_in_tenant_conflicts(client):
     h = as_tenant("t-dup")
-    assert client.post("/api/v1/applications", json={"name": "dup"}, headers=h).status_code == 200
-    assert client.post("/api/v1/applications", json={"name": "dup"}, headers=h).status_code == 409
+    assert create_app(client, h, "dup").status_code == 200
+    assert create_app(client, h, "dup").status_code == 409
 
 
 def test_cross_tenant_access_is_denied(client):
-    app_id = client.post("/api/v1/applications", json={"name": "private"}, headers=as_tenant("t-a")).json()["id"]
+    app_id = create_app(client, as_tenant("t-a"), "private").json()["id"]
     assert client.get(f"/api/v1/applications/{app_id}", headers=as_tenant("t-b")).status_code == 404
     assert client.get("/api/v1/applications", headers=as_tenant("t-b")).json()["items"] == []
     # Tenant B cannot open an incident against tenant A's application.

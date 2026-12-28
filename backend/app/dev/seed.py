@@ -13,7 +13,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import settings
-from ..database.models import Application, Incident, Membership, Organization, RemediationAction, Role
+from ..database.models import (
+    Application,
+    Incident,
+    Membership,
+    Organization,
+    Project,
+    RemediationAction,
+    Role,
+    Service,
+)
 from ..database.session import SessionLocal
 from ..services import UserService
 
@@ -24,8 +33,12 @@ def _id(n: int) -> str:
 
 DEMO_ORG_ID = _id(1)
 OTHER_ORG_ID = _id(2)
+DEMO_PROJECT_ID = _id(11)
+OTHER_PROJECT_ID = _id(12)
 DEMO_APP_ID = _id(101)
 OTHER_APP_ID = _id(102)
+DEMO_API_SERVICE_ID = _id(111)
+DEMO_WORKER_SERVICE_ID = _id(112)
 DEMO_INCIDENT_ID = _id(201)
 DEMO_REMEDIATION_ID = _id(301)
 
@@ -89,6 +102,12 @@ def seed(db: Session) -> SeedResult:
         else:
             result.existing.append(label)
 
+    # Not named "Default": migration 0003 creates a "Default" project (random id) in organizations
+    # that already had applications, and project names are unique per organization.
+    _ensure(db, result, Project, DEMO_PROJECT_ID, "project Storefront", tenant_id=DEMO_ORG_ID, name="Storefront")
+    _ensure(
+        db, result, Project, OTHER_PROJECT_ID, "project Other Project", tenant_id=OTHER_ORG_ID, name="Other Project"
+    )
     _ensure(
         db,
         result,
@@ -96,6 +115,7 @@ def seed(db: Session) -> SeedResult:
         DEMO_APP_ID,
         "application checkout-api",
         tenant_id=DEMO_ORG_ID,
+        project_id=DEMO_PROJECT_ID,
         name="checkout-api",
         environment="development",
     )
@@ -106,8 +126,29 @@ def seed(db: Session) -> SeedResult:
         OTHER_APP_ID,
         "application other-org-api",
         tenant_id=OTHER_ORG_ID,
+        project_id=OTHER_PROJECT_ID,
         name="other-org-api",
         environment="development",
+    )
+    _ensure(
+        db,
+        result,
+        Service,
+        DEMO_API_SERVICE_ID,
+        "service checkout-api",
+        tenant_id=DEMO_ORG_ID,
+        application_id=DEMO_APP_ID,
+        name="checkout-api",
+    )
+    _ensure(
+        db,
+        result,
+        Service,
+        DEMO_WORKER_SERVICE_ID,
+        "service checkout-worker",
+        tenant_id=DEMO_ORG_ID,
+        application_id=DEMO_APP_ID,
+        name="checkout-worker",
     )
     _ensure(
         db,
@@ -147,7 +188,10 @@ def _summary(result: SeedResult) -> str:
         f"Other Org  X-Organization-ID: {OTHER_ORG_ID}",
         "",
         "Users (X-User-ID): " + ", ".join(m[0] for m in MEMBERS),
+        f"Demo project (Storefront): {DEMO_PROJECT_ID}",
+        f"Other project:             {OTHER_PROJECT_ID}",
         f"Demo application: {DEMO_APP_ID}",
+        f"Demo services:    {DEMO_API_SERVICE_ID} (checkout-api), {DEMO_WORKER_SERVICE_ID} (checkout-worker)",
         f"Demo incident:    {DEMO_INCIDENT_ID}",
         f"Pending remediation action: {DEMO_REMEDIATION_ID}",
     ]

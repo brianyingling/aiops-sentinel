@@ -1,8 +1,8 @@
-from tests.conftest import as_tenant
+from tests.conftest import as_tenant, create_app
 
 
 def _app(client, tenant, name):
-    return client.post("/api/v1/applications", json={"name": name}, headers=as_tenant(tenant)).json()["id"]
+    return create_app(client, as_tenant(tenant), name).json()["id"]
 
 
 def test_create_list_get_incident(client):
