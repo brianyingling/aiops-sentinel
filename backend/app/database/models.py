@@ -24,6 +24,14 @@ class Role(enum.StrEnum):
     APPROVER = "approver"
 
 
+class Environment(enum.StrEnum):
+    """Where an application runs. A fixed set so grouping, detection and dashboards agree."""
+
+    PRODUCTION = "production"
+    STAGING = "staging"
+    DEVELOPMENT = "development"
+
+
 class Organization(Base):
     """The tenant boundary. Every tenant-scoped row's `tenant_id` references organizations.id."""
 
@@ -86,7 +94,17 @@ class Application(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
     project_id: Mapped[str] = mapped_column(String(36), index=True)
     name: Mapped[str] = mapped_column(String(200))
-    environment: Mapped[str] = mapped_column(String(40), default="production")
+    environment: Mapped[Environment] = mapped_column(
+        Enum(
+            Environment,
+            name="environment",
+            native_enum=False,
+            create_constraint=True,
+            length=40,
+            values_callable=lambda e: [m.value for m in e],
+        ),
+        default=Environment.PRODUCTION,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         Index("ix_app_tenant_name", "tenant_id", "name", unique=True),

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from sqlalchemy import select
 
-from ..database.models import Application, Service
+from ..database.models import Application, Environment, Service
 from ..tenants.permissions import Permission
 from .base import TenantService
 from .errors import ConflictError, NotFoundError
@@ -11,7 +11,7 @@ from .project import ProjectService
 
 
 class ApplicationService(TenantService):
-    def create(self, project_id: str, name: str, environment: str) -> Application:
+    def create(self, project_id: str, name: str, environment: Environment) -> Application:
         self._require(Permission.MANAGE_RESOURCES)
         # Raises NotFoundError if the project is missing or belongs to another organization.
         ProjectService(self.db, self.ctx).get(project_id)
