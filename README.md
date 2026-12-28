@@ -40,7 +40,12 @@ docker compose exec api python -m app.dev.seed
 ```
 
 It refuses to run unless `APP_ENV=development`. The Compose stack sets that by default, and
-the app itself defaults to `production`.
+the app itself defaults to `production`. If it reports `APP_ENV is 'production'`, your `api`
+container predates the setting: recreate it with `docker compose up -d` and seed again.
+
+For a step-by-step walkthrough of exercising the API with this data (curl commands for reads,
+writes, tenant isolation, remediation decisions and error cases), see
+[`docs/api/manual-testing.md`](docs/api/manual-testing.md).
 
 | What | Id / `X-User-ID` |
 |---|---|
