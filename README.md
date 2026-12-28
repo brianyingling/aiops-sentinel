@@ -34,6 +34,18 @@ before exposing this service to users.
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
 - A deterministic remediation allowlist. No arbitrary shell execution.
 
+## Project layout
+
+- `backend/app/api/` — FastAPI routers; handlers delegate to services.
+- `backend/app/services/` — one service per domain; all database access happens here.
+- `backend/app/database/` — engine/session, SQLAlchemy models, `schema.sql`.
+- `backend/app/tenants/` — tenant identity and request context.
+- `backend/app/intelligence/` — LangGraph investigation workflow skeleton.
+- `infrastructure/observability/` — Prometheus and OpenTelemetry Collector config.
+
+See "Current layout and deviations" in `docs/AIOps_Sentinel_Roadmap_Updated.md` for how
+this maps to the target repository structure.
+
 ## Important limitations before production
 
 This is a scaffold, not a production-ready SaaS. Before production:
