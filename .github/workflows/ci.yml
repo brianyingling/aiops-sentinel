@@ -11,6 +11,24 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      # Throwaway Postgres for tests. These credentials (and the copy in POSTGRES_URL below) are
+      # NOT secrets: the container exists only for this job, is reachable only from this runner,
+      # holds no real data, and is destroyed when the job ends. Never reuse them for a real
+      # database. Local development uses the values in .env instead (see .env.example).
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sentinel
+          POSTGRES_PASSWORD: sentinel
+          POSTGRES_DB: sentinel_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U sentinel -d sentinel_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Test-only credentials for the service container above; not a secret.
+      POSTGRES_URL: postgresql+psycopg://sentinel:sentinel@localhost:5432/sentinel_test
     defaults:
       run:
         working-directory: backend
@@ -26,7 +44,7 @@ jobs:
         run: ruff check .
       - name: Format check
         run: ruff format --check .
-      - name: Migrations match models
+      - name: Migrations match models (SQLite)
         env:
           DATABASE_URL: sqlite:///./ci-migrations.db
         run: |
@@ -34,7 +52,19 @@ jobs:
           alembic check
           alembic downgrade base
           alembic upgrade head
-      - name: Test
+      - name: Migrations match models (Postgres)
+        env:
+          DATABASE_URL: ${{ env.POSTGRES_URL }}
+        run: |
+          alembic upgrade head
+          alembic check
+          alembic downgrade base
+          alembic upgrade head
+      - name: Test (SQLite)
+        run: pytest -q
+      - name: Test (Postgres)
+        env:
+          TEST_DATABASE_URL: ${{ env.POSTGRES_URL }}
         run: pytest -q
 
   secrets:

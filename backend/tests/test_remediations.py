@@ -15,7 +15,9 @@ def pending_action(client):
     app_id = client.post("/api/v1/applications", json={"name": f"svc-{uuid.uuid4()}"}, headers=h).json()["id"]
     inc_id = client.post("/api/v1/incidents", json={"application_id": app_id, "title": "x"}, headers=h).json()["id"]
     with SessionLocal() as db:
-        action = RemediationAction(tenant_id="t-rem", incident_id=inc_id, action_type="scale_service", rationale="r")
+        action = RemediationAction(
+            tenant_id=h["X-Organization-ID"], incident_id=inc_id, action_type="scale_service", rationale="r"
+        )
         db.add(action)
         db.commit()
         return action.id
