@@ -12,6 +12,10 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     services:
+      # Throwaway Postgres for tests. These credentials (and the copy in POSTGRES_URL below) are
+      # NOT secrets: the container exists only for this job, is reachable only from this runner,
+      # holds no real data, and is destroyed when the job ends. Never reuse them for a real
+      # database. Local development uses the values in .env instead (see .env.example).
       postgres:
         image: postgres:16
         env:
@@ -23,6 +27,7 @@ jobs:
           --health-cmd "pg_isready -U sentinel -d sentinel_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      # Test-only credentials for the service container above; not a secret.
       POSTGRES_URL: postgresql+psycopg://sentinel:sentinel@localhost:5432/sentinel_test
     defaults:
       run:
