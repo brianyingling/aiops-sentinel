@@ -23,6 +23,8 @@ TEST_DATABASE_URL=postgresql+psycopg://user:pw@localhost:5432/db pytest -q   # a
 
 Full stack from the repo root: `cp .env.example .env` (change the secrets), then `docker compose up --build`. The API is at :8000 (`/docs`, `/healthz`) and Prometheus at :9090. The API container mounts `./backend` and runs uvicorn with `--reload`.
 
+Dev seed: `docker compose exec api python -m app.dev.seed` (or `APP_ENV=development python -m app.dev.seed` from `backend/`) creates fixed-id dev data. The ids and users are listed in the README, and the constants live in `app/dev/seed.py`. `settings.app_env` defaults to `production` (fail closed); only the Compose stack sets `development`. Anything dev-only must check `app_env == "development"`. Seed tests monkeypatch it.
+
 ## Backend architecture
 
 Requests pass through layers under `backend/app/`, and each layer has one job:

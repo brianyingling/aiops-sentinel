@@ -2,6 +2,9 @@ services:
   api:
     build: ./backend
     env_file: .env
+    environment:
+      # This Compose stack is the local dev environment; the app itself defaults to production.
+      APP_ENV: ${APP_ENV:-development}
     ports: ["8000:8000"]
     depends_on:
       postgres:
