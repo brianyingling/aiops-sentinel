@@ -26,6 +26,14 @@ jobs:
         run: ruff check .
       - name: Format check
         run: ruff format --check .
+      - name: Migrations match models
+        env:
+          DATABASE_URL: sqlite:///./ci-migrations.db
+        run: |
+          alembic upgrade head
+          alembic check
+          alembic downgrade base
+          alembic upgrade head
       - name: Test
         run: pytest -q
 
