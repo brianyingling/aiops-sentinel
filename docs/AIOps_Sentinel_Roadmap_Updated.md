@@ -643,7 +643,7 @@ Only directories that hold code today exist. The backend currently looks like th
 backend/app/
 ├── api/            # FastAPI routers only; each handler calls one service method
 ├── services/       # ApplicationService, IncidentService, RemediationService (all DB access)
-├── database/       # engine/session, SQLAlchemy models, schema.sql bootstrap
+├── database/       # engine/session and SQLAlchemy models (schema via backend/migrations/)
 ├── tenants/        # tenant identity resolution and RequestContext (tenant_id, actor)
 ├── intelligence/   # LangGraph investigation workflow skeleton
 ├── schemas.py      # Pydantic request/response models
@@ -657,5 +657,4 @@ Deliberate deviations from the target structure above:
 - **`services/` instead of per-domain packages.** Business and persistence logic lives in one `services/` package (one class per domain) rather than in `applications/`, `incidents/` and `remediation/` packages. Routes stay thin: services raise `NotFoundError` / `ConflictError`, which a single handler in `main.py` maps to 404 / 409. If a domain grows large enough to need its own models, schemas and services, it can be split into a domain package then.
 - **AI workflow inside the backend.** The LangGraph skeleton lives in `backend/app/intelligence/` rather than a top-level `ai_engine/`, because the backend Docker image only copies `backend/`. Move it to `ai_engine/` once it is packaged separately (its own dependencies or an installable package the API imports).
 - **Collector config under `infrastructure/observability/`.** The Prometheus and OpenTelemetry Collector configs are infrastructure for the local stack, so they live there rather than in `telemetry/collectors/`. `telemetry/` is reserved for product-facing dashboards and alert rules when they arrive.
-- **`schema.sql` beside the models.** The SQL bootstrap sits in `backend/app/database/` until Alembic migrations replace it (the earlier roadmap's `backend/migrations/`).
 

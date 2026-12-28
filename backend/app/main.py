@@ -2,11 +2,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from .api import api_router, health
-from .database import models  # noqa: F401  (registers tables on Base.metadata)
-from .database.session import Base, engine
 from .services import ServiceError
-
-Base.metadata.create_all(bind=engine)  # Use Alembic migrations outside this starter.
 
 app = FastAPI(title="AIOps Sentinel API", version="0.1.0")
 

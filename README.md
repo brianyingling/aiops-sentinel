@@ -7,7 +7,8 @@ human-gated LangGraph investigation skeleton.
 ## Quick start
 
 1. Copy `.env.example` to `.env` and change `POSTGRES_PASSWORD` and `APP_SECRET`.
-2. Run `docker compose up --build`.
+2. Run `docker compose up --build`. The API container applies database migrations
+   (`alembic upgrade head`) before starting.
 3. Open:
    - API docs: http://localhost:8000/docs
    - Prometheus: http://localhost:9090
@@ -27,18 +28,34 @@ before exposing this service to users.
 ## What is included
 
 - FastAPI API with application, incident, evidence and approval endpoints.
-- SQLAlchemy models and PostgreSQL schema bootstrap.
+- SQLAlchemy models and Alembic migrations.
 - Tenant scoping in application queries (starter guard, not a complete security boundary).
 - Docker Compose for API, PostgreSQL, Prometheus, and OpenTelemetry Collector.
 - Example OpenTelemetry Collector pipeline.
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
 - A deterministic remediation allowlist. No arbitrary shell execution.
 
+## Database migrations
+
+Schema changes go through Alembic (`backend/migrations/`). From `backend/`:
+
+```bash
+alembic revision --autogenerate -m "add projects"   # after changing app/database/models.py; review the file
+alembic upgrade head                                 # apply (uses DATABASE_URL)
+alembic downgrade -1                                 # roll back one revision
+alembic check                                        # fails if models and migrations disagree (CI runs this)
+```
+
+If your local Postgres volume was created before migrations existed (tables made by
+`create_all`), reset it once with `docker compose down -v`, since the old tables lack the
+constraint names that migrations expect.
+
 ## Project layout
 
 - `backend/app/api/` — FastAPI routers; handlers delegate to services.
 - `backend/app/services/` — one service per domain; all database access happens here.
-- `backend/app/database/` — engine/session, SQLAlchemy models, `schema.sql`.
+- `backend/app/database/` — engine/session and SQLAlchemy models.
+- `backend/migrations/` — Alembic environment and revisions.
 - `backend/app/tenants/` — tenant identity and request context.
 - `backend/app/intelligence/` — LangGraph investigation workflow skeleton.
 - `infrastructure/observability/` — Prometheus and OpenTelemetry Collector config.
@@ -51,7 +68,7 @@ this maps to the target repository structure.
 This is a scaffold, not a production-ready SaaS. Before production:
 - Implement OIDC/JWT validation, organization membership RBAC, and scoped API keys.
 - Enforce PostgreSQL row-level security and tenant-aware foreign keys.
-- Add migrations (Alembic), rate limits, quotas, audit event immutability, retention,
+- Add rate limits, quotas, audit event immutability, retention,
   secret redaction, and per-tenant data isolation tests.
 - Replace the development tenant header.
 - Configure durable LangGraph checkpointing and resume approval through an authenticated
