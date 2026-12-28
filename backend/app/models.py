@@ -1,14 +1,19 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, DateTime, ForeignKey, Text, JSON, Index
+
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
+
 from .db import Base
+
 
 def new_id():
     return str(uuid.uuid4())
 
+
 def now():
     return datetime.now(timezone.utc)
+
 
 class Application(Base):
     __tablename__ = "applications"
@@ -18,6 +23,7 @@ class Application(Base):
     environment: Mapped[str] = mapped_column(String(40), default="production")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (Index("ix_app_tenant_name", "tenant_id", "name", unique=True),)
+
 
 class Incident(Base):
     __tablename__ = "incidents"
@@ -29,6 +35,7 @@ class Incident(Base):
     status: Mapped[str] = mapped_column(String(30), default="open")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
+
 class Evidence(Base):
     __tablename__ = "evidence"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
@@ -38,6 +45,7 @@ class Evidence(Base):
     summary: Mapped[str] = mapped_column(Text)
     source_ref: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
 
 class RemediationAction(Base):
     __tablename__ = "remediation_actions"
