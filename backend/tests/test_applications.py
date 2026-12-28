@@ -15,7 +15,7 @@ def test_create_and_list_application(client):
     )
     assert r.status_code == 200
     listed = client.get("/api/v1/applications", headers=as_tenant("t-create")).json()
-    assert [a["name"] for a in listed] == ["api"]
+    assert [a["name"] for a in listed["items"]] == ["api"]
 
 
 def test_duplicate_name_in_tenant_conflicts(client):
@@ -27,7 +27,7 @@ def test_duplicate_name_in_tenant_conflicts(client):
 def test_cross_tenant_access_is_denied(client):
     app_id = client.post("/api/v1/applications", json={"name": "private"}, headers=as_tenant("t-a")).json()["id"]
     assert client.get(f"/api/v1/applications/{app_id}", headers=as_tenant("t-b")).status_code == 404
-    assert client.get("/api/v1/applications", headers=as_tenant("t-b")).json() == []
+    assert client.get("/api/v1/applications", headers=as_tenant("t-b")).json()["items"] == []
     # Tenant B cannot open an incident against tenant A's application.
     r = client.post("/api/v1/incidents", json={"application_id": app_id, "title": "x"}, headers=as_tenant("t-b"))
     assert r.status_code == 404

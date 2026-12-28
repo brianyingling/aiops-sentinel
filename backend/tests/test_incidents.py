@@ -14,7 +14,7 @@ def test_create_list_get_incident(client):
     assert created["status"] == "open" and created["severity"] == "warning"
 
     listed = client.get("/api/v1/incidents", headers=h).json()
-    assert [i["id"] for i in listed] == [created["id"]]
+    assert [i["id"] for i in listed["items"]] == [created["id"]]
     got = client.get(f"/api/v1/incidents/{created['id']}", headers=h).json()
     assert got["application_id"] == app_id
 

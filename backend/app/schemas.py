@@ -1,6 +1,15 @@
-from typing import Any
+from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+T = TypeVar("T")
+
+
+class Page(BaseModel, Generic[T]):
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
 
 
 class ApplicationCreate(BaseModel):
@@ -9,18 +18,27 @@ class ApplicationCreate(BaseModel):
 
 
 class ApplicationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: str
     name: str
     environment: str
-
-    class Config:
-        from_attributes = True
 
 
 class IncidentCreate(BaseModel):
     application_id: str
     title: str = Field(min_length=1, max_length=300)
     severity: str = "warning"
+
+
+class IncidentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    application_id: str
+    title: str
+    severity: str
+    status: str
 
 
 class EvidenceCreate(BaseModel):

@@ -24,12 +24,14 @@ class IncidentService(BaseService):
             raise NotFoundError("Incident not found")
         return row
 
-    def list(self, tenant_id: str) -> list[Incident]:
-        return list(
-            self.db.scalars(
-                select(Incident).where(Incident.tenant_id == tenant_id).order_by(Incident.created_at.desc())
-            )
+    def list(self, tenant_id: str, limit: int, offset: int) -> tuple[list[Incident], int]:
+        # id breaks created_at ties so pages don't overlap or skip rows.
+        stmt = (
+            select(Incident)
+            .where(Incident.tenant_id == tenant_id)
+            .order_by(Incident.created_at.desc(), Incident.id.desc())
         )
+        return self._paginate(stmt, limit, offset)
 
     def add_evidence(
         self, tenant_id: str, incident_id: str, evidence_type: str, summary: str, source_ref: dict[str, Any]

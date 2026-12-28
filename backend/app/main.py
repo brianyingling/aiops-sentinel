@@ -1,16 +1,10 @@
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 
 from .api import api_router, health
-from .services import ServiceError
+from .api.errors import register_exception_handlers
 
 app = FastAPI(title="AIOps Sentinel API", version="0.1.0")
 
-
-@app.exception_handler(ServiceError)
-def handle_service_error(request: Request, exc: ServiceError):
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
-
-
+register_exception_handlers(app)
 app.include_router(health.router)
 app.include_router(api_router)

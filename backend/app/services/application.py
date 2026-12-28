@@ -26,9 +26,11 @@ class ApplicationService(BaseService):
             raise NotFoundError("Application not found")
         return row
 
-    def list(self, tenant_id: str) -> list[Application]:
-        return list(
-            self.db.scalars(
-                select(Application).where(Application.tenant_id == tenant_id).order_by(Application.created_at.desc())
-            )
+    def list(self, tenant_id: str, limit: int, offset: int) -> tuple[list[Application], int]:
+        # id breaks created_at ties so pages don't overlap or skip rows.
+        stmt = (
+            select(Application)
+            .where(Application.tenant_id == tenant_id)
+            .order_by(Application.created_at.desc(), Application.id.desc())
         )
+        return self._paginate(stmt, limit, offset)

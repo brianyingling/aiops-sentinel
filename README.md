@@ -89,6 +89,16 @@ This is a scaffold, not a production-ready SaaS. Before production:
 - `POST /api/v1/remediations/{action_id}/reject`
 - `GET /healthz`
 
+List endpoints are paginated with `limit` (1–100, default 50) and `offset` (default 0), and
+return `{"items": [...], "total": N, "limit": 50, "offset": 0}`.
+
+Every error has the same shape. `code` is stable (`unauthorized`, `not_found`, `conflict`,
+`validation_error`, …), and `details` appears only on validation errors:
+
+```json
+{"error": {"code": "not_found", "message": "Application not found"}}
+```
+
 Approval currently records a decision only. It deliberately does not execute a real
 remediation. Connect a versioned runbook executor only after authorization, policy
 validation, idempotency, preconditions, and audit controls are implemented.
