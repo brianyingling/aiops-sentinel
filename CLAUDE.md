@@ -10,7 +10,7 @@ AIOps Sentinel is an early-stage, multi-tenant SaaS that monitors applications, 
 
 ## Commands
 
-All backend commands run from `backend/`. CI (`.github/workflows/ci.yml`) runs exactly these on Python 3.12, plus a gitleaks secret scan:
+All backend commands run from `backend/`. CI (`.github/workflows/ci.yml`) runs these on Python 3.12, with migrations and tests run against both SQLite and a Postgres 16 service, plus a gitleaks secret scan:
 
 ```bash
 pip install -r requirements-dev.txt   # pytest, httpx, ruff on top of runtime deps
@@ -18,6 +18,7 @@ ruff check .                          # lint (E, F, I; line length 120)
 ruff format --check .                 # CI fails on unformatted code; run `ruff format .` to fix
 pytest -q                             # all tests
 pytest tests/test_incidents.py::test_add_evidence -q   # a single test
+TEST_DATABASE_URL=postgresql+psycopg://user:pw@localhost:5432/db pytest -q   # against Postgres (wipes that DB)
 ```
 
 Full stack from the repo root: `cp .env.example .env` (change the secrets), then `docker compose up --build`. The API is at :8000 (`/docs`, `/healthz`) and Prometheus at :9090. The API container mounts `./backend` and runs uvicorn with `--reload`.
@@ -31,7 +32,8 @@ Requests pass through layers under `backend/app/`, and each layer has one job:
 - **`api/pagination.py`**: list routes take `page: Pagination` (`limit` 1–100, default 50, and `offset`), call `service.list(tenant_id, page.limit, page.offset)`, which returns `(items, total)`, and respond with `Page[XOut]` from `schemas.py`. Services build the statement and call `BaseService._paginate`. Always order by `created_at.desc(), id.desc()` so pages are stable.
 - **`api/deps.py`**: builds each service from a per-request SQLAlchemy session (`get_db`) and exports `Annotated` aliases (`ApplicationServiceDep`, `IncidentServiceDep`, `RemediationServiceDep`). A new service needs a factory and an alias here.
 - **`services/`**: all database access and business rules. Services subclass `BaseService(db)`. For missing or conflicting resources they raise `NotFoundError` / `ConflictError` from `services/errors.py`. `api/errors.py` renders them as 404 / 409 in the standard error shape. To add an error status, subclass `ServiceError` with a `status_code`. Services may compose each other; for example, `IncidentService.create` calls `ApplicationService(self.db).get(...)` to enforce tenant ownership.
-- **`tenants/`**: `identity.get_tenant_id` reads the `X-Tenant-ID` header, a **local-development placeholder** that returns 401 when missing. `context.Context` is an `Annotated` dependency that yields `RequestContext(tenant_id, actor)`. `actor` is hardcoded to `"development-user"` until auth exists.
+- **`tenants/`**: identity is a **local-development placeholder**. `identity.get_authenticated_subject` trusts the `X-User-ID` header (401 when missing) and is the *only* function to replace with OIDC/JWT validation. `context.get_user_context` provisions the user on first sight (`UserService.get_or_create`) and yields `UserCtx`, used by `/organizations`. `context.get_context` additionally reads `X-Organization-ID` (400 when missing), loads the caller's membership (404 for non-members, identical to an unknown org) and yields `Context` → `RequestContext(user_id, organization_id, role)`, with `tenant_id`/`actor` properties that services use. Roles are stored but **not enforced yet** (PR 5).
+- **Tenancy model**: `organizations` is the tenant boundary. Every tenant-scoped table's `tenant_id` is a foreign key to `organizations.id`, and `memberships` links `users` to organizations with a `Role` (owner/admin/engineer/viewer/approver, DB check constraint). `remediation_actions.approved_by` references `users.id`.
 - **`database/`**: `session.py` (engine, `Base` with a constraint naming convention, `get_db`) and `models.py` (all ORM models; string UUID ids, `tenant_id` on every table). The schema is owned by Alembic in `backend/migrations/`: any model change needs a revision (`alembic revision --autogenerate -m ...`, then review it). CI runs `alembic check` and a downgrade/upgrade round trip. The API container runs `alembic upgrade head` on start.
 - **`intelligence/workflow.py`**: LangGraph skeleton (triage → inspect_evidence → propose_action). It is not yet wired into the API. It may only *propose* actions from `ALLOWED_ACTIONS` and never executes them.
 - **`schemas.py`**: Pydantic request and response models (`ApplicationOut`, `IncidentOut`, generic `Page[T]`). Create/evidence/remediation routes still return hand-built dicts. Keep their shapes stable unless you mean to change the API.
@@ -43,7 +45,9 @@ Requests pass through layers under `backend/app/`, and each layer has one job:
 ## Tests
 
 - **Database setup:** `tests/conftest.py` sets `DATABASE_URL` to a temporary SQLite file **before** importing `app.main`, because the engine is created at import time, then builds the schema with `alembic upgrade head`. Keep that ordering.
-- **Shared database:** all tests share one database, and there is no per-test rollback. Isolate tests with unique tenant ids (`as_tenant("t-something")`) or unique names. Reusing an application name inside one tenant correctly returns 409.
+- **Shared database:** all tests share one database, and there is no per-test rollback. `as_tenant("name")` creates (once, then caches) a user plus an organization they own and returns both headers. `as_user(id)` gives a bare user. Isolate tests with distinct names. Reusing an application name inside one organization correctly returns 409.
+- **Postgres:** set `TEST_DATABASE_URL` to run the suite against Postgres (CI runs both). The conftest migrates down to base and back up first, so it wipes that database.
+- **SQLite enforces foreign keys** only because `database/session.py` turns on `PRAGMA foreign_keys` for the app engine; keep that.
 - **Remediation fixtures:** there is no endpoint that creates a remediation action, so `tests/test_remediations.py` inserts rows directly through `SessionLocal`.
 
 ## Repository layout and deviations

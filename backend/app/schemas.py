@@ -12,6 +12,16 @@ class Page(BaseModel, Generic[T]):
     offset: int
 
 
+class OrganizationCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+class OrganizationOut(BaseModel):
+    id: str
+    name: str
+    role: str  # the caller's role in this organization
+
+
 class ApplicationCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     environment: str = Field(default="production", max_length=40)
