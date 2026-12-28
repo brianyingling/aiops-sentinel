@@ -31,6 +31,42 @@ that user's organizations a request acts in, and is checked against their member
 Replace `get_authenticated_subject` in `backend/app/tenants/identity.py` with verified
 OIDC/JWT validation before exposing this service to users.
 
+### Development seed data
+
+For known, reusable ids, seed the dev database (safe to re-run; it only creates missing rows):
+
+```bash
+docker compose exec api python -m app.dev.seed
+```
+
+It refuses to run unless `APP_ENV=development`. The Compose stack sets that by default, and
+the app itself defaults to `production`. If it reports `APP_ENV is 'production'`, your `api`
+container predates the setting: recreate it with `docker compose up -d` and seed again.
+
+For a step-by-step walkthrough of exercising the API with this data (curl commands for reads,
+writes, tenant isolation, remediation decisions and error cases), see
+[`docs/api/manual-testing.md`](docs/api/manual-testing.md).
+
+| What | Id / `X-User-ID` |
+|---|---|
+| Demo Org (`X-Organization-ID`) | `00000000-0000-4000-8000-000000000001` |
+| Other Org (`X-Organization-ID`) | `00000000-0000-4000-8000-000000000002` |
+| Demo Org members, one per role | `dev-owner`, `dev-admin`, `dev-engineer`, `dev-viewer`, `dev-approver` |
+| Owner of Other Org, for cross-tenant checks | `dev-outsider` |
+| Application `checkout-api` (Demo Org) | `00000000-0000-4000-8000-000000000101` |
+| Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
+| Pending remediation action | `00000000-0000-4000-8000-000000000301` |
+
+```bash
+DEMO=00000000-0000-4000-8000-000000000001
+curl http://localhost:8000/api/v1/applications -H 'X-User-ID: dev-viewer' -H "X-Organization-ID: $DEMO"
+curl http://localhost:8000/api/v1/applications -H 'X-User-ID: dev-outsider' -H "X-Organization-ID: $DEMO"   # 404
+```
+
+Roles are stored but not enforced yet, so every member can currently do everything.
+Re-running the seed doesn't reset rows you've changed (e.g. an approved remediation); to start
+over, run `docker compose down -v`, then `up` and seed again.
+
 ## What is included
 
 - FastAPI API with organization, application, incident, evidence and approval endpoints.

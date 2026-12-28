@@ -1,0 +1,133 @@
+# Manually testing the API with seed data
+
+A walkthrough for checking the API by hand against the local Docker stack, using the fixed
+ids from the dev seed (`backend/app/dev/seed.py`).
+
+## 1. Start the stack and seed it
+
+From the repo root:
+
+```bash
+docker compose up -d --build
+docker compose exec api python -m app.dev.seed
+```
+
+The seed prints every id it uses and is safe to re-run; it only creates rows that are
+missing. For a clean slate (for example after approving the seeded remediation), run
+`docker compose down -v`, then the two commands above again.
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `Refusing to seed: APP_ENV is 'production'` | The `api` container was created before `APP_ENV` was added to `docker-compose.yml`, or `APP_ENV` is set to something else in your shell or `.env`. Recreate it with `docker compose up -d`, then seed again. `docker compose exec api printenv APP_ENV` should print `development`. |
+| API container exits with `Revision 0002 needs empty tenant-scoped tables` | The database holds data from before organizations existed. Reset with `docker compose down -v`. |
+| `Bind for 0.0.0.0:5432 failed: port is already allocated` | Another container or local Postgres is using the port. `docker ps` shows which container. |
+
+## 2. Shell setup
+
+Run once per terminal (works in zsh and bash):
+
+```bash
+API=http://localhost:8000/api/v1
+DEMO=00000000-0000-4000-8000-000000000001     # Demo Org
+OTHER=00000000-0000-4000-8000-000000000002    # Other Org
+hdr() { echo "-H X-User-ID:$1 -H X-Organization-ID:$2"; }   # usage: $(hdr dev-viewer $DEMO)
+pp() { python3 -m json.tool; }                              # pretty-print JSON
+```
+
+### Seeded data
+
+| What | Id / `X-User-ID` |
+|---|---|
+| Demo Org | `00000000-0000-4000-8000-000000000001` |
+| Other Org | `00000000-0000-4000-8000-000000000002` |
+| Demo Org members, one per role | `dev-owner`, `dev-admin`, `dev-engineer`, `dev-viewer`, `dev-approver` |
+| Owner of Other Org | `dev-outsider` |
+| Application `checkout-api` (Demo Org) | `00000000-0000-4000-8000-000000000101` |
+| Application `other-org-api` (Other Org) | `00000000-0000-4000-8000-000000000102` |
+| Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
+| Pending remediation action | `00000000-0000-4000-8000-000000000301` |
+
+## 3. Who belongs where
+
+Each user's organizations, and their role in each:
+
+```bash
+for u in dev-owner dev-admin dev-engineer dev-viewer dev-approver dev-outsider; do
+  echo "$u:"; curl -s $API/organizations -H "X-User-ID: $u" | pp
+done
+```
+
+## 4. Read seeded data as a Demo Org member
+
+```bash
+curl -s $API/applications $(hdr dev-viewer $DEMO) | pp
+curl -s $API/applications/00000000-0000-4000-8000-000000000101 $(hdr dev-viewer $DEMO) | pp
+curl -s $API/incidents $(hdr dev-viewer $DEMO) | pp
+```
+
+## 5. Tenant isolation
+
+Each of these should return `404` with the standard error format
+(`{"error": {"code": "not_found", ...}}`):
+
+```bash
+curl -s $API/applications $(hdr dev-outsider $DEMO) | pp                                        # not a member of Demo Org
+curl -s $API/applications/00000000-0000-4000-8000-000000000101 $(hdr dev-outsider $OTHER) | pp  # Demo's app, from Other Org
+curl -s $API/applications/00000000-0000-4000-8000-000000000102 $(hdr dev-viewer $OTHER) | pp    # Demo member trying Other Org
+```
+
+Control case: the outsider can see their own organization's application.
+
+```bash
+curl -s $API/applications/00000000-0000-4000-8000-000000000102 $(hdr dev-outsider $OTHER) | pp
+```
+
+## 6. Write data
+
+These change your database, and re-running the seed won't undo them.
+
+```bash
+curl -s -X POST $API/applications $(hdr dev-engineer $DEMO) -H 'Content-Type: application/json' \
+  -d '{"name":"payments-api","environment":"staging"}' | pp
+
+curl -s -X POST $API/incidents/00000000-0000-4000-8000-000000000201/evidence $(hdr dev-engineer $DEMO) \
+  -H 'Content-Type: application/json' -d '{"evidence_type":"log","summary":"502s from upstream"}' | pp
+```
+
+Creating `payments-api` a second time returns `409 conflict`.
+
+## 7. Decide the seeded remediation
+
+The first decision succeeds; any later one returns `409 conflict`. Approval only records the
+decision and executes nothing.
+
+```bash
+R=00000000-0000-4000-8000-000000000301
+curl -s -X POST $API/remediations/$R/approve $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
+  -d '{"reason":"capacity looks short","approval_version":"1"}' | pp
+curl -s -X POST $API/remediations/$R/reject $(hdr dev-approver $DEMO) -H 'Content-Type: application/json' \
+  -d '{"reason":"changed my mind","approval_version":"1"}' | pp     # 409
+```
+
+## 8. Errors and pagination
+
+```bash
+curl -s $API/applications | pp                                              # 401: no X-User-ID
+curl -s $API/applications -H 'X-User-ID: dev-viewer' | pp                   # 400: no X-Organization-ID
+curl -s "$API/applications?limit=500" $(hdr dev-viewer $DEMO) | pp          # 422: limit above 100
+curl -s "$API/applications?limit=1&offset=1" $(hdr dev-viewer $DEMO) | pp   # second page of one
+```
+
+## Interactive alternative
+
+Open http://localhost:8000/docs. Every endpoint shows `x-user-id` and `x-organization-id`
+fields; fill them in with the values above and use **Try it out**.
+
+## Current limitations
+
+- **Roles are stored but not enforced yet.** `dev-viewer` can currently create applications and
+  approve remediations. This changes when role checks land.
+- **Identity is a dev placeholder.** The API trusts `X-User-ID` and creates any user it hasn't
+  seen. Never expose this stack beyond your machine.

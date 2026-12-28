@@ -1,0 +1,168 @@
+"""Seed known development data with fixed ids, so the same headers work after every reset.
+
+    docker compose exec api python -m app.dev.seed
+
+Refuses to run unless APP_ENV=development. Re-running is safe: missing rows are created, and
+existing rows (including any you have changed, e.g. an approved remediation) are left alone.
+"""
+
+import sys
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..config import settings
+from ..database.models import Application, Incident, Membership, Organization, RemediationAction, Role
+from ..database.session import SessionLocal
+from ..services import UserService
+
+
+def _id(n: int) -> str:
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+DEMO_ORG_ID = _id(1)
+OTHER_ORG_ID = _id(2)
+DEMO_APP_ID = _id(101)
+OTHER_APP_ID = _id(102)
+DEMO_INCIDENT_ID = _id(201)
+DEMO_REMEDIATION_ID = _id(301)
+
+# (X-User-ID, organization, role). One member of Demo Org per role, plus an outsider who owns
+# Other Org, for trying cross-tenant access by hand.
+MEMBERS = [
+    ("dev-owner", DEMO_ORG_ID, Role.OWNER),
+    ("dev-admin", DEMO_ORG_ID, Role.ADMIN),
+    ("dev-engineer", DEMO_ORG_ID, Role.ENGINEER),
+    ("dev-viewer", DEMO_ORG_ID, Role.VIEWER),
+    ("dev-approver", DEMO_ORG_ID, Role.APPROVER),
+    ("dev-outsider", OTHER_ORG_ID, Role.OWNER),
+]
+
+
+class NotDevelopmentError(RuntimeError):
+    pass
+
+
+def ensure_development() -> None:
+    if settings.app_env != "development":
+        raise NotDevelopmentError(
+            f"Refusing to seed: APP_ENV is {settings.app_env!r}, not 'development'. "
+            "The seed creates well-known users and must never run against a real database."
+        )
+
+
+@dataclass
+class SeedResult:
+    created: list[str]
+    existing: list[str]
+
+
+def _ensure(db: Session, result: SeedResult, model, id_: str, label: str, **fields) -> None:
+    if db.get(model, id_) is None:
+        db.add(model(id=id_, **fields))
+        db.flush()
+        result.created.append(label)
+    else:
+        result.existing.append(label)
+
+
+def seed(db: Session) -> SeedResult:
+    ensure_development()
+    result = SeedResult(created=[], existing=[])
+
+    _ensure(db, result, Organization, DEMO_ORG_ID, "organization Demo Org", name="Demo Org")
+    _ensure(db, result, Organization, OTHER_ORG_ID, "organization Other Org", name="Other Org")
+
+    users = UserService(db)
+    for external_id, org_id, role in MEMBERS:
+        user = users.get_or_create(external_id)
+        membership = db.scalar(
+            select(Membership).where(Membership.user_id == user.id, Membership.organization_id == org_id)
+        )
+        label = f"membership {external_id} ({role.value})"
+        if membership is None:
+            db.add(Membership(organization_id=org_id, user_id=user.id, role=role))
+            db.flush()
+            result.created.append(label)
+        else:
+            result.existing.append(label)
+
+    _ensure(
+        db,
+        result,
+        Application,
+        DEMO_APP_ID,
+        "application checkout-api",
+        tenant_id=DEMO_ORG_ID,
+        name="checkout-api",
+        environment="development",
+    )
+    _ensure(
+        db,
+        result,
+        Application,
+        OTHER_APP_ID,
+        "application other-org-api",
+        tenant_id=OTHER_ORG_ID,
+        name="other-org-api",
+        environment="development",
+    )
+    _ensure(
+        db,
+        result,
+        Incident,
+        DEMO_INCIDENT_ID,
+        "incident on checkout-api",
+        tenant_id=DEMO_ORG_ID,
+        application_id=DEMO_APP_ID,
+        title="Elevated 5xx on checkout-api",
+        severity="critical",
+    )
+    _ensure(
+        db,
+        result,
+        RemediationAction,
+        DEMO_REMEDIATION_ID,
+        "pending remediation action",
+        tenant_id=DEMO_ORG_ID,
+        incident_id=DEMO_INCIDENT_ID,
+        action_type="scale_service",
+        parameters={"replicas_delta": 1},
+        rationale="Seeded example; approving it executes nothing.",
+        risk_level="medium",
+    )
+
+    db.commit()
+    return result
+
+
+def _summary(result: SeedResult) -> str:
+    lines = [f"Created {len(result.created)}, already present {len(result.existing)}."]
+    lines += [f"  + {label}" for label in result.created]
+    lines += [
+        "",
+        f"Demo Org   X-Organization-ID: {DEMO_ORG_ID}",
+        f"Other Org  X-Organization-ID: {OTHER_ORG_ID}",
+        "",
+        "Users (X-User-ID): " + ", ".join(m[0] for m in MEMBERS),
+        f"Demo application: {DEMO_APP_ID}",
+        f"Demo incident:    {DEMO_INCIDENT_ID}",
+        f"Pending remediation action: {DEMO_REMEDIATION_ID}",
+    ]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    try:
+        with SessionLocal() as db:
+            print(_summary(seed(db)))
+    except NotDevelopmentError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
