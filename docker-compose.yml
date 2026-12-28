@@ -40,7 +40,30 @@ services:
     ports:
       - "4317:4317"
       - "4318:4318"
+      # 8889 (the Prometheus exporter) is scraped inside the Compose network and not published.
     depends_on: [prometheus]
+
+  # Sample customer workload (sample_apps/checkout): checkout-api calls inventory-api, and both
+  # send traces, metrics and logs to the collector over OTLP. One image; ROLE picks the service.
+  checkout-api:
+    build: ./sample_apps/checkout
+    environment: &sample-app-env
+      ROLE: checkout
+      DEPLOYMENT_ENVIRONMENT: development
+      INVENTORY_URL: http://inventory-api:8000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      # Exposes POST /chaos. The ports below bind to 127.0.0.1 only, so the switches stay local.
+      CHAOS_ENABLED: "true"
+    ports: ["127.0.0.1:8081:8000"]
+    depends_on: [inventory-api, otel-collector]
+
+  inventory-api:
+    build: ./sample_apps/checkout
+    environment:
+      <<: *sample-app-env
+      ROLE: inventory
+    ports: ["127.0.0.1:8082:8000"]
+    depends_on: [otel-collector]
 
 volumes:
   pgdata:

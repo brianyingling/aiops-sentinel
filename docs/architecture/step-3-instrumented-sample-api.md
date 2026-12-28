@@ -1,6 +1,6 @@
 # Step 3 plan: instrument a sample web API
 
-Status: **agreed, not started.** This is the plan for roadmap Step 3 in
+Status: **implemented.** How to run it: [`observability/sample-app-telemetry.md`](../observability/sample-app-telemetry.md). See "Implementation notes" at the end for where the build differs from this plan. This is the plan for roadmap Step 3 in
 [`AIOps_Sentinel_Roadmap_Updated.md`](../AIOps_Sentinel_Roadmap_Updated.md), the first step of the
 "Local Observability Vertical Slice" milestone.
 
@@ -121,3 +121,27 @@ ingestion gateway binds the authenticated credential to the tenant."
   - **logs** in the collector output, carrying the same trace id and service identity.
 - Turning on chaos visibly raises latency and error rates in those metrics.
 - No `tenant*` attribute from the sender survives the collector.
+
+## Implementation notes
+
+The plan held. These details were settled during the build:
+
+- **Collector 0.167 rejects `resource_to_telemetry_conversion`.** The Prometheus exporter uses
+  `resource_constant_labels.included` to copy `service.name`, `service.version` and
+  `deployment.environment` onto series, as `service_name`, `service_version` and
+  `deployment_environment`. The other resource attributes are still in `target_info`.
+- **Tenant attributes are dropped with the `transform` processor** (`delete_matching_keys`,
+  case-insensitive `^tenant`) at the resource, scope, span, span event, data point and log
+  levels, in all three pipelines. This was checked end to end with forged spans and log records.
+- **HTTP metrics use the stable semantic conventions** (`http.server.request.duration` and
+  `http.client.request.duration`, in seconds), and `/healthz` and `/chaos` are excluded from them.
+- **Business counter:** `checkout.orders` (Prometheus: `checkout_orders_total`) has `outcome`
+  (`confirmed` or `failed`) and `reason` (`none`, `injected` or `inventory`) labels.
+- **Error mapping:** an inventory failure (5xx, timeout or connection error) makes checkout
+  return 502 `inventory_unavailable`. A chaos failure returns 500 `injected_failure`. The app's
+  reason is recorded on the span as `app.error.code`, because the instrumentation already sets
+  `error.type` to the status code.
+- **Chaos routes** exist only when `CHAOS_ENABLED` is true. Compose sets it and publishes the
+  sample ports on `127.0.0.1` only.
+- **CI** has a `sample-checkout` job (lint, format, tests) and an `observability-config` job.
+  That job validates the collector and Prometheus configs with the image tags Compose pins.

@@ -199,6 +199,11 @@ curl -s -X POST $API/applications $(hdr dev-engineer $DEMO) -H 'Content-Type: ap
 curl -s "$API/applications?limit=1&offset=1" $(hdr dev-viewer $DEMO) | pp   # second page of one
 ```
 
+## Telemetry from the sample app
+
+Generating traffic, injecting failures and querying metrics, logs and traces is covered in
+[`../observability/sample-app-telemetry.md`](../observability/sample-app-telemetry.md).
+
 ## Interactive alternative
 
 Open http://localhost:8000/docs. Every endpoint shows `x-user-id` and `x-organization-id`

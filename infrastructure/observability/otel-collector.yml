@@ -10,25 +10,62 @@ processors:
   memory_limiter:
     check_interval: 1s
     limit_mib: 512
+  # Telemetry is untrusted input. A sender must never choose its own tenant: tenant identity will
+  # come from the ingestion credential (a later step), so drop any tenant* attribute it supplies,
+  # at every level, before anything downstream can rely on it.
+  transform/drop_tenant_attributes:
+    error_mode: ignore
+    trace_statements:
+      - context: resource
+        statements: ['delete_matching_keys(resource.attributes, "(?i)^tenant")']
+      - context: scope
+        statements: ['delete_matching_keys(scope.attributes, "(?i)^tenant")']
+      - context: span
+        statements: ['delete_matching_keys(span.attributes, "(?i)^tenant")']
+      - context: spanevent
+        statements: ['delete_matching_keys(spanevent.attributes, "(?i)^tenant")']
+    metric_statements:
+      - context: resource
+        statements: ['delete_matching_keys(resource.attributes, "(?i)^tenant")']
+      - context: scope
+        statements: ['delete_matching_keys(scope.attributes, "(?i)^tenant")']
+      - context: datapoint
+        statements: ['delete_matching_keys(datapoint.attributes, "(?i)^tenant")']
+    log_statements:
+      - context: resource
+        statements: ['delete_matching_keys(resource.attributes, "(?i)^tenant")']
+      - context: scope
+        statements: ['delete_matching_keys(scope.attributes, "(?i)^tenant")']
+      - context: log
+        statements: ['delete_matching_keys(log.attributes, "(?i)^tenant")']
   batch:
     timeout: 5s
     send_batch_size: 1024
 
 exporters:
+  # Logs and traces are printed here (`docker compose logs otel-collector`) until Step 4 adds
+  # Loki and Tempo. Detailed output shows attributes and trace/span ids.
   debug:
-    verbosity: basic
+    verbosity: detailed
+  # Prometheus scrapes this endpoint (see prometheus.yml).
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Copy the service identity from each resource onto every series as labels (service_name,
+    # service_version, deployment_environment), so metrics can be filtered by it directly.
+    resource_constant_labels:
+      included: [service.name, service.version, deployment.environment]
 
 service:
   pipelines:
     metrics:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
-      exporters: [debug]
+      processors: [memory_limiter, transform/drop_tenant_attributes, batch]
+      exporters: [prometheus]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, transform/drop_tenant_attributes, batch]
       exporters: [debug]
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, transform/drop_tenant_attributes, batch]
       exporters: [debug]

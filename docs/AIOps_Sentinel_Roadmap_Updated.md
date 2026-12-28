@@ -140,6 +140,9 @@ traces with consistent service identity.
 
 **Implementation plan:** see
 [`architecture/step-3-instrumented-sample-api.md`](architecture/step-3-instrumented-sample-api.md).
+**Status:** done. The sample app is in `sample_apps/checkout/`. How to generate traffic, inject
+failures and query the telemetry:
+[`observability/sample-app-telemetry.md`](observability/sample-app-telemetry.md).
 
 ### Step 4 --- Connect observability backends
 
@@ -653,6 +656,7 @@ backend/app/
 ├── config.py
 └── main.py         # app factory, ServiceError → HTTP handler, router mounting
 infrastructure/observability/   # Prometheus and OpenTelemetry Collector config
+sample_apps/checkout/           # instrumented sample workload: checkout-api → inventory-api
 ```
 
 Deliberate deviations from the target structure above:

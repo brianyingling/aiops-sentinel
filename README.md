@@ -12,6 +12,7 @@ human-gated LangGraph investigation skeleton.
 3. Open:
    - API docs: http://localhost:8000/docs
    - Prometheus: http://localhost:9090
+   - Sample app: http://localhost:8081/healthz (`checkout-api`) and http://localhost:8082/healthz (`inventory-api`)
 4. Create an organization (you become its owner), a project in it, then an application:
 
 ```bash
@@ -86,8 +87,11 @@ over, run `docker compose down -v`, then `up` and seed again.
   cross-tenant links.
 - Role-based permissions (owner, admin, engineer, approver, viewer) enforced in the service
   layer; see [`docs/architecture/permissions.md`](docs/architecture/permissions.md).
-- Docker Compose for API, PostgreSQL, Prometheus, and OpenTelemetry Collector.
-- Example OpenTelemetry Collector pipeline.
+- Docker Compose for API, PostgreSQL, Prometheus, OpenTelemetry Collector and the sample app.
+- An instrumented sample workload (`sample_apps/checkout/`): `checkout-api` calling
+  `inventory-api`, with traces, metrics and JSON logs over OTLP and runtime chaos switches.
+  The collector exposes the metrics to Prometheus and drops any sender-supplied `tenant*`
+  attributes. See [`docs/observability/sample-app-telemetry.md`](docs/observability/sample-app-telemetry.md).
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
 - A deterministic remediation allowlist. No arbitrary shell execution.
 
@@ -115,6 +119,7 @@ revision refuses to run over the old free-form tenant ids.
 - `backend/app/tenants/` — tenant identity and request context.
 - `backend/app/intelligence/` — LangGraph investigation workflow skeleton.
 - `infrastructure/observability/` — Prometheus and OpenTelemetry Collector config.
+- `sample_apps/checkout/` — instrumented sample workload (separate from the backend; own tests).
 
 See "Current layout and deviations" in `docs/AIOps_Sentinel_Roadmap_Updated.md` for how
 this maps to the target repository structure.
