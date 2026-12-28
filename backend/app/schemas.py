@@ -2,7 +2,7 @@ from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .database.models import Role
+from .database.models import Environment, Role
 
 T = TypeVar("T")
 
@@ -53,7 +53,7 @@ class ProjectOut(BaseModel):
 class ApplicationCreate(BaseModel):
     project_id: str = Field(min_length=1, max_length=36)
     name: str = Field(min_length=1, max_length=200)
-    environment: str = Field(default="production", max_length=40)
+    environment: Environment = Environment.PRODUCTION
 
 
 class ApplicationOut(BaseModel):
@@ -62,7 +62,7 @@ class ApplicationOut(BaseModel):
     id: str
     project_id: str
     name: str
-    environment: str
+    environment: Environment
 
 
 class ServiceCreate(BaseModel):

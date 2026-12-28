@@ -61,3 +61,46 @@ def test_0003_moves_existing_applications_into_a_default_project():
     command.downgrade(cfg, "0002")  # data survives the round trip back
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM applications")).scalar() == 3
+
+
+def _db_at_0003_with_environments(*envs: str) -> tuple[Config, str]:
+    url = f"sqlite:///{tempfile.mkdtemp()}/env.db"
+    cfg = _cfg(url)
+    command.upgrade(cfg, "0003")
+    with create_engine(url).begin() as conn:
+        conn.execute(text("INSERT INTO organizations (id, name, created_at) VALUES ('o', 'o', CURRENT_TIMESTAMP)"))
+        conn.execute(
+            text("INSERT INTO projects (id, tenant_id, name, created_at) VALUES ('p', 'o', 'p', CURRENT_TIMESTAMP)")
+        )
+        for i, env in enumerate(envs):
+            conn.execute(
+                text(
+                    "INSERT INTO applications (id, tenant_id, project_id, name, environment, created_at) "
+                    "VALUES (:id, 'o', 'p', :id, :env, CURRENT_TIMESTAMP)"
+                ),
+                {"id": f"a{i}", "env": env},
+            )
+    return cfg, url
+
+
+def test_0004_normalizes_known_environment_aliases():
+    raw = ["prod", " Dev ", "STAGING", "stg", "local", "production", "Stage"]
+    cfg, url = _db_at_0003_with_environments(*raw)
+    command.upgrade(cfg, "head")
+    with create_engine(url).connect() as conn:
+        rows = dict(conn.execute(text("SELECT id, environment FROM applications")).all())
+    assert [rows[f"a{i}"] for i in range(len(raw))] == [
+        "production",
+        "development",
+        "staging",
+        "staging",
+        "development",
+        "production",
+        "staging",
+    ]
+
+
+def test_0004_refuses_unknown_environments_and_lists_them():
+    cfg, _ = _db_at_0003_with_environments("production", "qa", "uat", "qa")
+    with pytest.raises(RuntimeError, match=r"\['qa', 'uat'\]"):
+        command.upgrade(cfg, "head")

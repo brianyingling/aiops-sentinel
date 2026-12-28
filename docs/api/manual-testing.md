@@ -194,6 +194,8 @@ The last owner can't be demoted or removed (`409 conflict`). Add a second owner 
 curl -s $API/applications | pp                                              # 401: no X-User-ID
 curl -s $API/applications -H 'X-User-ID: dev-viewer' | pp                   # 400: no X-Organization-ID
 curl -s "$API/applications?limit=500" $(hdr dev-viewer $DEMO) | pp          # 422: limit above 100
+curl -s -X POST $API/applications $(hdr dev-engineer $DEMO) -H 'Content-Type: application/json' \
+  -d "{\"name\":\"qa-api\",\"environment\":\"qa\",\"project_id\":\"$PROJ\"}" | pp     # 422: environment must be production, staging or development
 curl -s "$API/applications?limit=1&offset=1" $(hdr dev-viewer $DEMO) | pp   # second page of one
 ```
 

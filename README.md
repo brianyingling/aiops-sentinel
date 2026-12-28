@@ -138,7 +138,7 @@ This is a scaffold, not a production-ready SaaS. Before production:
 - `GET /api/v1/organizations` (caller's organizations and role in each)
 - `GET /api/v1/members`, `POST /api/v1/members`, `PATCH /api/v1/members/{user_id}`, `DELETE /api/v1/members/{user_id}`
 - `POST /api/v1/projects`, `GET /api/v1/projects`, `GET /api/v1/projects/{project_id}`
-- `POST /api/v1/applications` (requires `project_id`)
+- `POST /api/v1/applications` (requires `project_id`; `environment` is `production` (default), `staging` or `development`)
 - `GET /api/v1/applications` (optional `?project_id=` filter)
 - `GET /api/v1/applications/{application_id}`
 - `POST /api/v1/applications/{application_id}/services`, `GET /api/v1/applications/{application_id}/services`
