@@ -1,0 +1,51 @@
+# Loki for logs (Step 4). Single binary, filesystem storage, one tenant: auth_enabled is off
+# because tenant identity must come from an authenticated ingestion credential, which doesn't
+# exist yet, never from telemetry. See docs/architecture/step-4-observability-backends.md.
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9096
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2024-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: 72h
+
+# Logs arrive over OTLP (the collector's otlphttp exporter, POST /otlp/v1/logs). Index only the
+# service identity, service.name and deployment.environment, so logs filter by the same
+# service_name / deployment_environment labels as the metrics. Loki's default list also indexes
+# service.instance.id, which changes on every restart; everything not listed here (instance id,
+# trace_id, span_id, log attributes) is stored as structured metadata instead.
+distributor:
+  otlp_config:
+    default_resource_attributes_as_index_labels: [service.name, deployment.environment]
+
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+analytics:
+  reporting_enabled: false

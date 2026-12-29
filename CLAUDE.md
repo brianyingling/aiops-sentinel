@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-AIOps Sentinel is an early-stage, multi-tenant SaaS that monitors applications, detects incidents, investigates causes and proposes human-approved remediations. Today it is a **development scaffold**: a FastAPI backend with a tenant-scoped application registry, incident, evidence and approval endpoints, and a minimal LangGraph workflow, plus PostgreSQL, Prometheus, an OpenTelemetry Collector and an instrumented sample workload (`sample_apps/checkout/`) run through Docker Compose.
+AIOps Sentinel is an early-stage, multi-tenant SaaS that monitors applications, detects incidents, investigates causes and proposes human-approved remediations. Today it is a **development scaffold**: a FastAPI backend with a tenant-scoped application registry, incident, evidence and approval endpoints, and a minimal LangGraph workflow, plus PostgreSQL, an observability stack (OpenTelemetry Collector, Prometheus, Loki, Tempo, Grafana) and an instrumented sample workload (`sample_apps/checkout/`) run through Docker Compose.
 
-`docs/AIOps_Sentinel_Roadmap_Updated.md` is the authoritative plan (`AIOps_Sentinel_Roadmap.md` is an older copy without the file-structure section). Work is tracked against its numbered steps in "Immediate next steps": Steps 1 (local environment), 2 (organizations, users, memberships, RBAC roles, Alembic, pagination, consistent errors) and 3 (an instrumented sample API; plan in `docs/architecture/step-3-instrumented-sample-api.md`) are done. Step 4 (Loki, Tempo and dashboards) is next; plan in `docs/architecture/step-4-observability-backends.md`.
+`docs/AIOps_Sentinel_Roadmap_Updated.md` is the authoritative plan (`AIOps_Sentinel_Roadmap.md` is an older copy without the file-structure section). Work is tracked against its numbered steps in "Immediate next steps": Steps 1 (local environment), 2 (organizations, users, memberships, RBAC roles, Alembic, pagination, consistent errors), 3 (an instrumented sample API; plan in `docs/architecture/step-3-instrumented-sample-api.md`) and 4 (Loki, Tempo, Grafana dashboards; plan in `docs/architecture/step-4-observability-backends.md`) are done. Step 5 (deterministic detection) is next.
 
 ## Commands
 
@@ -21,9 +21,9 @@ pytest tests/test_incidents.py::test_add_evidence -q   # a single test
 TEST_DATABASE_URL=postgresql+psycopg://user:pw@localhost:5432/db pytest -q   # against Postgres (wipes that DB)
 ```
 
-The sample app has its own lint and tests: from `sample_apps/checkout/`, `pip install -r requirements-dev.txt`, then `ruff check .`, `ruff format --check .` and `pytest -q`. CI also validates `infrastructure/observability/*.yml` with the collector and Prometheus images that Compose pins, so keep those tags in step.
+The sample app has its own lint and tests: from `sample_apps/checkout/`, `pip install -r requirements-dev.txt`, then `ruff check .`, `ruff format --check .` and `pytest -q`. CI also validates `infrastructure/observability/*.yml` with the collector, Prometheus, Loki and Tempo images that Compose pins, so keep those tags in step, and runs `python infrastructure/observability/grafana/check_dashboards.py` (needs PyYAML).
 
-Full stack from the repo root: `cp .env.example .env` (change the secrets), then `docker compose up --build`. The API is at :8000 (`/docs`, `/healthz`) and Prometheus at :9090. The API container mounts `./backend` and runs uvicorn with `--reload`.
+Full stack from the repo root: `cp .env.example .env` (change the secrets; Compose refuses to start without `GRAFANA_ADMIN_PASSWORD`), then `docker compose up --build`. The API is at :8000 (`/docs`, `/healthz`), Prometheus at :9090, Grafana at :3000 (user `admin`), Loki at :3100 and Tempo at :3200. The API container mounts `./backend` and runs uvicorn with `--reload`.
 
 Dev seed: `docker compose exec api python -m app.dev.seed` (or `APP_ENV=development python -m app.dev.seed` from `backend/`) creates fixed-id dev data. The ids and users are listed in the README, and the constants live in `app/dev/seed.py`. `settings.app_env` defaults to `production` (fail closed); only the Compose stack sets `development`. Anything dev-only must check `app_env == "development"`. Seed tests monkeypatch it.
 
@@ -74,8 +74,15 @@ Requests pass through layers under `backend/app/`, and each layer has one job:
 - **Chaos switches:** `GET`/`POST /chaos` (`latency_ms`, `error_rate`) are mounted only when `CHAOS_ENABLED` is true, which only Compose sets. Compose publishes the sample ports on `127.0.0.1` only. `/healthz` and `/chaos` are excluded from spans and HTTP metrics.
 - **Collector** (`infrastructure/observability/otel-collector.yml`):
   - The metrics pipeline goes to the `prometheus` exporter (`:8889`), which Prometheus scrapes with `honor_labels`. The collector pins 0.167, where `resource_to_telemetry_conversion` is rejected, so `resource_constant_labels.included` is what copies the identity attributes onto series as labels.
-  - Logs and traces go to the `debug` exporter until Step 4.
+  - Logs go to Loki (`otlphttp/loki`, Loki's native OTLP endpoint) and traces to Tempo (`otlp/tempo`).
   - The `transform/drop_tenant_attributes` processor deletes `(?i)^tenant` keys at every level. Keep it in every pipeline: tenant identity must come from the ingestion credential, never from telemetry.
+- **Process metrics** (`checkout_app/process_metrics.py`): `process.cpu.time` and `process.memory.usage`/`virtual` via psutil, registered on each app's own meter provider. Not `opentelemetry-instrumentation-system-metrics`: its instrumentor is a process-wide singleton and would attach to only the first app's provider.
+
+## Observability backends (`infrastructure/observability/`)
+
+- **Loki** (`loki.yml`) and **Tempo** (`tempo.yml`, Tempo 3 monolithic mode, no Kafka) run single-tenant (`auth_enabled: false`, multitenancy off) with 72h retention. Don't set `X-Scope-OrgID` from telemetry: per-tenant separation waits for the ingestion gateway. Neither image has a shell, so Compose has no healthchecks for them.
+- Loki indexes only `service_name` and `deployment_environment` (`distributor.otlp_config.default_resource_attributes_as_index_labels`). Everything else, including `service_instance_id`, `trace_id` and `span_id`, is structured metadata (`| trace_id="..."`). Tempo's search API drops leading zeros from trace ids, so trace-to-logs matches `trace_id=~"0*<id>"`.
+- **Grafana** (`grafana/`): data sources with fixed UIDs (`prometheus`, `loki`, `tempo`) and the read-only Service overview dashboard, provisioned from files. Dollar signs in provisioning YAML are escaped as `$$`. `grafana/check_dashboards.py` (CI) fails if a panel uses an unknown data source UID or a query isn't filtered by `$service` and `$env`. Edit dashboards by exporting JSON from the UI into `grafana/dashboards/`.
 
 ## Product principles that constrain code (from the roadmap)
 

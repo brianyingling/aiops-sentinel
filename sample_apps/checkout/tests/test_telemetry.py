@@ -75,6 +75,27 @@ def test_http_request_metrics(stack):
     assert client_point.count == 1
 
 
+def test_process_cpu_and_memory_metrics(stack):
+    for service in (stack.checkout, stack.inventory):
+        data = service.metrics.get_metrics_data()
+        process_metrics = {
+            metric.name: (rm.resource, metric)
+            for rm in data.resource_metrics
+            for sm in rm.scope_metrics
+            for metric in sm.metrics
+            if metric.name.startswith("process.")
+        }
+        assert set(process_metrics) == {"process.cpu.time", "process.memory.usage", "process.memory.virtual"}
+        # Each service reports through its own provider, so the series carry its identity.
+        assert all(identity(resource) == expected_identity(service) for resource, _ in process_metrics.values())
+
+        cpu = service.metric_points("process.cpu.time")
+        assert {p.attributes["cpu.mode"] for p in cpu} == {"user", "system"}
+        assert all(p.value >= 0 for p in cpu)
+        (rss,) = service.metric_points("process.memory.usage")
+        assert rss.value > 0
+
+
 def test_checkout_counter_by_outcome(stack):
     stack.client.post("/checkout", json={})
     stack.client.post("/checkout", json={})

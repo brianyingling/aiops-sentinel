@@ -43,10 +43,15 @@ processors:
     send_batch_size: 1024
 
 exporters:
-  # Logs and traces are printed here (`docker compose logs otel-collector`) until Step 4 adds
-  # Loki and Tempo. Detailed output shows attributes and trace/span ids.
-  debug:
-    verbosity: detailed
+  # Logs to Loki over OTLP/HTTP (Loki 3.x ingests OTLP natively at /otlp; the exporter appends
+  # /v1/logs). Loki turns service.name and deployment.environment into labels (see loki.yml).
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
+  # Traces to Tempo over OTLP/gRPC. Compose-internal network, so no TLS.
+  otlp/tempo:
+    endpoint: tempo:4317
+    tls:
+      insecure: true
   # Prometheus scrapes this endpoint (see prometheus.yml).
   prometheus:
     endpoint: 0.0.0.0:8889
@@ -55,6 +60,7 @@ exporters:
     resource_constant_labels:
       included: [service.name, service.version, deployment.environment]
 
+# transform/drop_tenant_attributes must stay in every pipeline, before any exporter.
 service:
   pipelines:
     metrics:
@@ -64,8 +70,8 @@ service:
     logs:
       receivers: [otlp]
       processors: [memory_limiter, transform/drop_tenant_attributes, batch]
-      exporters: [debug]
+      exporters: [otlphttp/loki]
     traces:
       receivers: [otlp]
       processors: [memory_limiter, transform/drop_tenant_attributes, batch]
-      exporters: [debug]
+      exporters: [otlp/tempo]

@@ -27,10 +27,49 @@ services:
 
   prometheus:
     image: prom/prometheus:v2.55.1
-    command: ["--config.file=/etc/prometheus/prometheus.yml"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=72h"]
     ports: ["9090:9090"]
     volumes:
       - ./infrastructure/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  # Logs and traces backends (Step 4). One tenant, 72h retention, local volumes; published on
+  # 127.0.0.1 only. The images have no shell, so there are no healthchecks: the collector's
+  # exporters retry until they are up.
+  loki:
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/config.yml"]
+    ports: ["127.0.0.1:3100:3100"]
+    volumes:
+      - ./infrastructure/observability/loki.yml:/etc/loki/config.yml:ro
+      - loki-data:/loki
+
+  tempo:
+    image: grafana/tempo:3.1.2
+    command: ["-config.file=/etc/tempo/config.yml"]
+    ports: ["127.0.0.1:3200:3200"]
+    volumes:
+      - ./infrastructure/observability/tempo.yml:/etc/tempo/config.yml:ro
+      - tempo-data:/var/tempo
+
+  # One UI over all three backends; data sources and dashboards are provisioned from the repo.
+  grafana:
+    image: grafana/grafana:13.4.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env (see .env.example)}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/service-overview.json
+    ports: ["127.0.0.1:3000:3000"]
+    volumes:
+      - ./infrastructure/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infrastructure/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus, loki, tempo]
 
   otel-collector:
     image: otel/opentelemetry-collector-contrib:0.167.0
@@ -41,7 +80,7 @@ services:
       - "4317:4317"
       - "4318:4318"
       # 8889 (the Prometheus exporter) is scraped inside the Compose network and not published.
-    depends_on: [prometheus]
+    depends_on: [prometheus, loki, tempo]
 
   # Sample customer workload (sample_apps/checkout): checkout-api calls inventory-api, and both
   # send traces, metrics and logs to the collector over OTLP. One image; ROLE picks the service.
@@ -67,3 +106,7 @@ services:
 
 volumes:
   pgdata:
+  prometheus-data:
+  loki-data:
+  tempo-data:
+  grafana-data:

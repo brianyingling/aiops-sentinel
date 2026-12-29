@@ -1,0 +1,12 @@
+# Dashboards are JSON files in the repo, loaded read-only. To change one, edit it in the UI,
+# export the JSON (Share > Export) into ../../dashboards and commit it.
+apiVersion: 1
+
+providers:
+  - name: aiops-sentinel
+    folder: AIOps Sentinel
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /var/lib/grafana/dashboards
