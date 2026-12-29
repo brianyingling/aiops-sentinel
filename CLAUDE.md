@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 AIOps Sentinel is an early-stage, multi-tenant SaaS that monitors applications, detects incidents, investigates causes and proposes human-approved remediations. Today it is a **development scaffold**: a FastAPI backend with a tenant-scoped application registry, incident, evidence and approval endpoints, and a minimal LangGraph workflow, plus PostgreSQL, Prometheus, an OpenTelemetry Collector and an instrumented sample workload (`sample_apps/checkout/`) run through Docker Compose.
 
-`docs/AIOps_Sentinel_Roadmap_Updated.md` is the authoritative plan (`AIOps_Sentinel_Roadmap.md` is an older copy without the file-structure section). Work is tracked against its numbered steps in "Immediate next steps": Steps 1 (local environment), 2 (organizations, users, memberships, RBAC roles, Alembic, pagination, consistent errors) and 3 (an instrumented sample API; plan in `docs/architecture/step-3-instrumented-sample-api.md`) are done. Step 4 (Loki, Tempo and dashboards) is next.
+`docs/AIOps_Sentinel_Roadmap_Updated.md` is the authoritative plan (`AIOps_Sentinel_Roadmap.md` is an older copy without the file-structure section). Work is tracked against its numbered steps in "Immediate next steps": Steps 1 (local environment), 2 (organizations, users, memberships, RBAC roles, Alembic, pagination, consistent errors) and 3 (an instrumented sample API; plan in `docs/architecture/step-3-instrumented-sample-api.md`) are done. Step 4 (Loki, Tempo and dashboards) is next; plan in `docs/architecture/step-4-observability-backends.md`.
 
 ## Commands
 
