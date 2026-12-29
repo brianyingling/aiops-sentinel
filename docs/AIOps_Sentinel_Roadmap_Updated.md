@@ -156,6 +156,9 @@ failures and query the telemetry:
 **Acceptance:** users can inspect metrics, logs, and traces for one
 application and time window.
 
+**Implementation plan:** see
+[`architecture/step-4-observability-backends.md`](architecture/step-4-observability-backends.md).
+
 ### Step 5 --- Implement deterministic detection
 
 Start with explainable rules: error rate threshold, p95 latency
