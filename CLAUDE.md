@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-AIOps Sentinel is an early-stage, multi-tenant SaaS that monitors applications, detects incidents, investigates causes and proposes human-approved remediations. Today it is a **development scaffold**: a FastAPI backend with a tenant-scoped application registry, incident, evidence and approval endpoints, and a minimal LangGraph workflow, plus PostgreSQL, Prometheus and an OpenTelemetry Collector run through Docker Compose.
+AIOps Sentinel is an early-stage, multi-tenant SaaS that monitors applications, detects incidents, investigates causes and proposes human-approved remediations. Today it is a **development scaffold**: a FastAPI backend with a tenant-scoped application registry, incident, evidence and approval endpoints, and a minimal LangGraph workflow, plus PostgreSQL, Prometheus, an OpenTelemetry Collector and an instrumented sample workload (`sample_apps/checkout/`) run through Docker Compose.
 
-`docs/AIOps_Sentinel_Roadmap_Updated.md` is the authoritative plan (`AIOps_Sentinel_Roadmap.md` is an older copy without the file-structure section). Work is tracked against its numbered steps in "Immediate next steps": Step 1 (local environment) is done, and Step 2 (organizations, users, memberships, RBAC roles, Alembic, pagination, consistent errors) is in progress.
+`docs/AIOps_Sentinel_Roadmap_Updated.md` is the authoritative plan (`AIOps_Sentinel_Roadmap.md` is an older copy without the file-structure section). Work is tracked against its numbered steps in "Immediate next steps": Steps 1 (local environment), 2 (organizations, users, memberships, RBAC roles, Alembic, pagination, consistent errors) and 3 (an instrumented sample API; plan in `docs/architecture/step-3-instrumented-sample-api.md`) are done. Step 4 (Loki, Tempo and dashboards) is next.
 
 ## Commands
 
@@ -20,6 +20,8 @@ pytest -q                             # all tests
 pytest tests/test_incidents.py::test_add_evidence -q   # a single test
 TEST_DATABASE_URL=postgresql+psycopg://user:pw@localhost:5432/db pytest -q   # against Postgres (wipes that DB)
 ```
+
+The sample app has its own lint and tests: from `sample_apps/checkout/`, `pip install -r requirements-dev.txt`, then `ruff check .`, `ruff format --check .` and `pytest -q`. CI also validates `infrastructure/observability/*.yml` with the collector and Prometheus images that Compose pins, so keep those tags in step.
 
 Full stack from the repo root: `cp .env.example .env` (change the secrets), then `docker compose up --build`. The API is at :8000 (`/docs`, `/healthz`) and Prometheus at :9090. The API container mounts `./backend` and runs uvicorn with `--reload`.
 
@@ -63,6 +65,17 @@ Requests pass through layers under `backend/app/`, and each layer has one job:
 - **`services/`:** used instead of per-domain packages (`applications/`, `incidents/`, `remediation/`).
 - **AI workflow:** lives in `backend/app/intelligence/`, not a top-level `ai_engine/`, because the backend Docker image only copies `backend/`.
 - **Collector config:** Prometheus and OTel Collector config live in `infrastructure/observability/`, not `telemetry/collectors/`. `docker-compose.yml` mounts them from there.
+
+## Sample app and telemetry (`sample_apps/checkout/`)
+
+- **A stand-in for a customer workload.** It shares no code with `backend/`. One image runs either service: `ROLE=checkout` gives `checkout-api` (`POST /checkout`, which calls inventory over httpx) and `ROLE=inventory` gives `inventory-api` (`POST /reserve`). `checkout-api` matches the service name the dev seed registers.
+- **OpenTelemetry is set up explicitly** in `checkout_app/telemetry.py`. Each app gets its own tracer, meter and logger providers, all sharing one resource (`service.name`, `service.version`, `deployment.environment`, `service.instance.id`). The providers are passed to the FastAPI and httpx instrumentation instead of being set as globals, so tests can build both services in one process with in-memory exporters. `OTEL_SEMCONV_STABILITY_OPT_IN=http` is set before the instrumentation imports, so the HTTP metrics use the stable names (`http.server.request.duration`, in seconds).
+- **Test harness:** `tests/conftest.py` wires checkout to inventory through `NetworkBoundaryTransport`, an ASGI transport that gives each call a fresh OTel context. Without it, inventory would inherit the caller's span through contextvars and record an INTERNAL span instead of a SERVER span, and the test wouldn't prove the context crossed in the HTTP headers.
+- **Chaos switches:** `GET`/`POST /chaos` (`latency_ms`, `error_rate`) are mounted only when `CHAOS_ENABLED` is true, which only Compose sets. Compose publishes the sample ports on `127.0.0.1` only. `/healthz` and `/chaos` are excluded from spans and HTTP metrics.
+- **Collector** (`infrastructure/observability/otel-collector.yml`):
+  - The metrics pipeline goes to the `prometheus` exporter (`:8889`), which Prometheus scrapes with `honor_labels`. The collector pins 0.167, where `resource_to_telemetry_conversion` is rejected, so `resource_constant_labels.included` is what copies the identity attributes onto series as labels.
+  - Logs and traces go to the `debug` exporter until Step 4.
+  - The `transform/drop_tenant_attributes` processor deletes `(?i)^tenant` keys at every level. Keep it in every pipeline: tenant identity must come from the ingestion credential, never from telemetry.
 
 ## Product principles that constrain code (from the roadmap)
 
