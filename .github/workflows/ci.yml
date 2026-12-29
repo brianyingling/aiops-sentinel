@@ -100,6 +100,21 @@ jobs:
         run: >-
           docker run --rm --entrypoint promtool -v "$PWD/infrastructure/observability/prometheus.yml:/prometheus.yml:ro"
           prom/prometheus:v2.55.1 check config /prometheus.yml
+      - name: Validate Loki config
+        run: >-
+          docker run --rm -v "$PWD/infrastructure/observability/loki.yml:/etc/loki/config.yml:ro"
+          grafana/loki:3.7.11 -config.file=/etc/loki/config.yml -verify-config
+      - name: Validate Tempo config
+        run: >-
+          docker run --rm -v "$PWD/infrastructure/observability/tempo.yml:/etc/tempo/config.yml:ro"
+          grafana/tempo:3.1.2 -config.file=/etc/tempo/config.yml -config.verify=true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check Grafana dashboards and data sources
+        run: |
+          pip install pyyaml==6.0.2
+          python infrastructure/observability/grafana/check_dashboards.py
 
   secrets:
     runs-on: ubuntu-latest

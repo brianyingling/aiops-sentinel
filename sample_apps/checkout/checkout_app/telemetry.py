@@ -29,6 +29,7 @@ from opentelemetry.sdk.trace import TracerProvider  # noqa: E402
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter  # noqa: E402
 
 from checkout_app.config import Settings  # noqa: E402
+from checkout_app.process_metrics import register_process_metrics  # noqa: E402
 
 METRIC_EXPORT_INTERVAL_MS = 10_000
 
@@ -68,6 +69,7 @@ def create_telemetry(
     tracer_provider = TracerProvider(resource=resource)
     tracer_provider.add_span_processor(span_processor_factory(span_exporter))
     meter_provider = MeterProvider(resource=resource, metric_readers=[metric_reader])
+    register_process_metrics(meter_provider)
     logger_provider = LoggerProvider(resource=resource)
     logger_provider.add_log_record_processor(log_processor_factory(log_exporter))
     return Telemetry(resource, tracer_provider, meter_provider, logger_provider)

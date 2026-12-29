@@ -2,20 +2,37 @@
 
 The sample app in `sample_apps/checkout/` stands in for a customer workload. `checkout-api`
 calls `inventory-api` over HTTP, and both send traces, metrics and logs over OTLP to the
-OpenTelemetry Collector. The collector exposes the metrics to Prometheus. Logs and traces go
-to the collector's debug output until Step 4 adds Loki and Tempo.
+OpenTelemetry Collector. The collector sends metrics to Prometheus, logs to Loki and traces to
+Tempo, and Grafana shows all three.
 
 The design and decisions are in
-[`architecture/step-3-instrumented-sample-api.md`](../architecture/step-3-instrumented-sample-api.md).
+[`architecture/step-3-instrumented-sample-api.md`](../architecture/step-3-instrumented-sample-api.md)
+(the sample app) and
+[`architecture/step-4-observability-backends.md`](../architecture/step-4-observability-backends.md)
+(the backends and dashboards).
+
+For a Grafana walkthrough (signing in, a scripted failure scenario, what each dashboard panel
+means and how to tell failure modes apart), see [`grafana.md`](grafana.md).
 
 ```text
 load.py ──▶ checkout-api :8081 ──HTTP──▶ inventory-api :8082
                │                            │
                └────────── OTLP ────────────┴──▶ otel-collector ──▶ Prometheus :9090 (metrics)
-                                                               └──▶ debug output (logs, traces)
+                                                               ├──▶ Loki :3100 (logs)
+                                                               └──▶ Tempo :3200 (traces)
+                                                                       ▲
+                                              Grafana :3000 ───────────┘ (queries all three)
 ```
 
 ## 1. Start the stack
+
+Grafana needs an admin password. If your `.env` predates Step 4, add one (any value; it is
+only for your local Grafana), otherwise every `docker compose` command stops with
+`set GRAFANA_ADMIN_PASSWORD in .env`:
+
+```bash
+echo 'GRAFANA_ADMIN_PASSWORD=pick-a-local-password' >> .env
+```
 
 ```bash
 docker compose up -d --build
@@ -25,9 +42,18 @@ curl -s localhost:8082/healthz    # {"status":"ok","service":"inventory-api"}
 
 Both ports bind to `127.0.0.1` only, because they also expose the chaos switches.
 
-If your stack predates this step, `docker compose up -d --build` also restarts the collector
-and Prometheus with their new configs. To restart only those two:
-`docker compose restart otel-collector prometheus`.
+`docker compose up -d --build` also starts Loki, Tempo and Grafana, and restarts the
+collector and Prometheus if their configs changed. Loki, Tempo and Grafana bind to `127.0.0.1`
+too. Loki reports ready about 15 seconds after it starts:
+
+```bash
+curl -s localhost:3100/ready    # ready
+curl -s localhost:3200/ready    # ready
+curl -s localhost:3000/api/health
+```
+
+All three keep 72 hours of data, in the `loki-data`, `tempo-data` and `prometheus-data`
+volumes. `docker compose down -v` deletes them.
 
 ## 2. Generate traffic
 
@@ -60,7 +86,27 @@ Every series carries the service identity as labels: `service_name`, `service_ve
 Health checks and `/chaos` calls are not recorded as requests, so they don't skew these
 numbers.
 
-## 4. Break things on purpose
+## 4. The Service overview dashboard
+
+Open http://localhost:3000 and sign in as `admin` with your `GRAFANA_ADMIN_PASSWORD`. The home
+page is the **Service overview** dashboard (also under **Dashboards → AIOps Sentinel**). Pick an
+**Environment** and a **Service** at the top, and a time window at the top right. Every panel
+is filtered to that one service:
+
+| Row | Panels |
+|---|---|
+| Requests | Request rate by route and status; error rate (5xx share); p50 / p95 / p99 latency; checkout outcomes (checkout-api only) |
+| Dependencies | Latency and errors of the service's outgoing calls (checkout-api → inventory-api; empty for inventory-api, which calls nothing) |
+| Resources | CPU (cores used, by user/system mode) and resident memory, per instance |
+| Logs and traces | The service's log records; recent traces with an error span |
+
+The dashboard is provisioned read-only from
+`infrastructure/observability/grafana/dashboards/service-overview.json`. To change it, edit a
+copy in the UI, export the JSON (**Export → Export as JSON**), save it over that file and
+commit it. CI checks that every panel uses a provisioned data source and is filtered by
+`$service` and `$env`.
+
+## 5. Break things on purpose
 
 Each service has `GET /chaos` (read the settings) and `POST /chaos` (replace them):
 
@@ -89,7 +135,11 @@ curl -s -X POST localhost:8082/chaos -H 'Content-Type: application/json' -d '{}'
 Chaos exists only when `CHAOS_ENABLED=true`, which only the Compose stack sets. Without it,
 `/chaos` returns 404.
 
-## 5. Find logs and traces
+On the dashboard (with **Service** = `checkout-api`), the inventory latency shows up within
+about 30 seconds in both **Latency** and **Dependency latency**, and inventory failures show up
+in **Error rate**, **Dependency errors** and **Checkout outcomes** (`failed / inventory`).
+
+## 6. Follow a request from its logs to its trace
 
 Each service writes **JSON log lines** to stdout. Every line carries the service identity, and
 lines written during a request also carry `trace_id` and `span_id`:
@@ -101,24 +151,38 @@ docker compose logs inventory-api --tail 3
 #  "trace_id": "b153b3316cfa9cdf5a29537367288b8e", "span_id": "161442dddfd70e02", "sku": "sku-123", "quantity": 5}
 ```
 
-The same records go over OTLP to the collector, which prints them along with the **spans**:
+The same records go over OTLP to Loki, and the spans go to Tempo.
+
+**In Grafana** (with some checkout failures switched on, as in section 5):
+
+1. On the dashboard's **Logs** panel, or in **Explore → Loki** with
+   `{service_name="checkout-api"} |= "checkout failed"`, expand a line. Its fields include
+   `trace_id`, with a **View trace** link.
+2. **View trace** opens the trace in Tempo: `POST /checkout` (Server, checkout-api) → `POST`
+   (Client, the call to inventory) → `POST /reserve` (Server, inventory-api).
+3. On a span, **Logs for this span** goes back to Loki, filtered to that service and trace id.
+   **Related metrics** opens the service's request rate and p95 latency.
+4. **Recent error traces** on the dashboard (or **Explore → Tempo**, TraceQL
+   `{ resource.service.name = "checkout-api" && status = error }`) lists failing traces directly.
+
+**From the command line**, against the same APIs Grafana uses:
 
 ```bash
-docker compose logs otel-collector --no-log-prefix | grep -A8 'Body: Str(checkout confirmed)' | tail -9
+# Logs: Loki labels are service_name and deployment_environment. trace_id, span_id and the
+# log's own fields are structured metadata, filterable with `| field="value"`.
+curl -s -G localhost:3100/loki/api/v1/query_range \
+  --data-urlencode 'query={service_name="checkout-api"} |= "checkout failed"' --data-urlencode limit=3
+
+# Traces: search with TraceQL, then fetch one trace by id
+curl -s -G localhost:3200/api/search \
+  --data-urlencode 'q={ resource.service.name = "checkout-api" && status = error }' --data-urlencode limit=3
+curl -s localhost:3200/api/v2/traces/<trace_id>
 ```
 
-To follow one request across both services, take a `trace_id` from a log line and search for it:
+Tempo's search results drop leading zeros from trace ids (`2fcd…` for Loki's `02fcd…`). Fetching a
+trace works with either form.
 
-```bash
-T=b153b3316cfa9cdf5a29537367288b8e   # a trace_id from a log line
-docker compose logs otel-collector --no-log-prefix | grep -B3 -A3 "Trace ID       : $T" | grep -E 'Trace ID|Parent ID|Name|Kind'
-```
-
-That shows three spans in one trace: `POST /checkout` (Server, checkout-api) → `POST` (Client,
-the call to inventory) → `POST /reserve` (Server, inventory-api, whose parent is the client
-span). The logs from both services carry the same trace id.
-
-## 6. Tenant attributes are dropped
+## 7. Tenant attributes are dropped
 
 Telemetry is untrusted: a sender must not choose its own tenant. The collector deletes every
 attribute whose key starts with `tenant` (case-insensitive), at the resource, scope, span,
@@ -127,15 +191,18 @@ forged span:
 
 ```bash
 # 4318 (OTLP/HTTP) is published by Compose
+NOW=$(date +%s)000000000
 curl -s -X POST localhost:4318/v1/traces -H 'Content-Type: application/json' -d '{"resourceSpans":[{
   "resource":{"attributes":[{"key":"service.name","value":{"stringValue":"forged"}},{"key":"tenant.id","value":{"stringValue":"evil"}}]},
   "scopeSpans":[{"scope":{"name":"x"},"spans":[{"traceId":"5b8efff798038103d269b633813fc60c","spanId":"eee19b7ec3c1b174",
-  "name":"forged-span","kind":1,"startTimeUnixNano":"1","endTimeUnixNano":"2",
+  "name":"forged-span","kind":1,"startTimeUnixNano":"'$NOW'","endTimeUnixNano":"'$NOW'",
   "attributes":[{"key":"Tenant_ID","value":{"stringValue":"evil"}},{"key":"keep.me","value":{"stringValue":"yes"}}]}]}]}]}'
-sleep 6
-docker compose logs otel-collector --no-log-prefix --since 30s | grep -iE 'forged|tenant|keep.me'
-# Only service.name, the span name and keep.me appear: tenant.id and Tenant_ID are gone.
+sleep 10
+curl -s localhost:3200/api/v2/traces/5b8efff798038103d269b633813fc60c | grep -oE '"key":"[^"]+"'
+# service.name and keep.me appear; tenant.id and Tenant_ID are gone.
 ```
+
+Logs are filtered the same way before they reach Loki, and metrics before Prometheus.
 
 Binding telemetry to a tenant through the sender's credential belongs to the ingestion gateway,
 a later step.
@@ -152,5 +219,6 @@ pytest -q
 
 The tests run both services in one process with in-memory exporters. They check the
 cross-service trace, the resource attributes on all three signals, the metrics, the log trace
-context and the chaos switches. CI also validates the collector and Prometheus configs with the
-same image versions Compose uses.
+context, the process CPU and memory metrics and the chaos switches. CI also validates the
+collector, Prometheus, Loki and Tempo configs with the same image versions Compose uses, and
+runs `infrastructure/observability/grafana/check_dashboards.py` on the dashboards.

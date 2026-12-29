@@ -1,0 +1,30 @@
+# Tempo for traces (Step 4). Monolithic mode (target "all", no Kafka), local storage, one tenant
+# (multitenancy off) for the same reason as Loki. See
+# docs/architecture/step-4-observability-backends.md.
+stream_over_http_enabled: true
+
+server:
+  http_listen_port: 3200
+  log_level: warn
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+storage:
+  trace:
+    backend: local
+    wal:
+      path: /var/tempo/wal
+    local:
+      path: /var/tempo/blocks
+
+backend_worker:
+  compaction:
+    block_retention: 72h
+
+usage_report:
+  reporting_enabled: false

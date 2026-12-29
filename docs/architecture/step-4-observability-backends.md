@@ -1,6 +1,6 @@
 # Step 4 plan: connect observability backends
 
-Status: **planned.** This is the plan for roadmap Step 4 in
+Status: **implemented.** How to use it: [`observability/sample-app-telemetry.md`](../observability/sample-app-telemetry.md). See "Implementation notes" at the end for where the build differs from this plan. This is the plan for roadmap Step 4 in
 [`AIOps_Sentinel_Roadmap_Updated.md`](../AIOps_Sentinel_Roadmap_Updated.md), the second step of
 the "Local Observability Vertical Slice" milestone. It builds on the sample workload from
 [Step 3](step-3-instrumented-sample-api.md).
@@ -132,3 +132,43 @@ committed, not saved in Grafana's database.
     back to their logs.
 - Turning on chaos visibly changes the error and latency panels.
 - No `tenant*` attribute from the sender reaches Loki, Tempo or Prometheus.
+
+## Implementation notes
+
+The plan mostly held. These details were settled during the build:
+
+- **Versions:** Loki 3.7.11, Tempo 3.1.2 and Grafana 13.4.1, pinned in Compose and in CI.
+  Tempo 3 dropped the `ingester` and `compactor` blocks. Monolithic mode needs no Kafka, and
+  retention is `backend_worker.compaction.block_retention`. Prometheus also keeps 72h now, on a
+  `prometheus-data` volume.
+- **No readiness checks in Compose.** The Loki and Tempo images have no shell, so Compose can't
+  run a healthcheck inside them. The collector's exporters retry until the backends are up.
+  Both still serve `/ready` for manual checks.
+- **Process metrics are written in the app** (`checkout_app/process_metrics.py`, using psutil)
+  rather than taken from `opentelemetry-instrumentation-system-metrics`. That package's
+  instrumentor is a process-wide singleton, so it would attach to only the first meter provider
+  and break the two-services-in-one-process tests. The metrics keep the semantic-convention
+  names: `process.cpu.time` (by `cpu.mode`), `process.memory.usage` and
+  `process.memory.virtual`. In Prometheus they are `process_cpu_time_seconds_total`,
+  `process_memory_usage_bytes` and `process_memory_virtual_bytes`.
+- **Loki labels:** Loki's default OTLP label list includes `service.instance.id`, which changes
+  on every restart. The list is set to `service.name` and `deployment.environment` only. Instance
+  id, `trace_id`, `span_id` and log attributes are structured metadata.
+- **Trace-to-logs:** Tempo's search API drops leading zeros from trace ids, while Loki stores all
+  32 hex digits. The link query therefore matches `trace_id=~"0*<id>"`. Fetching a trace from
+  Tempo works with either form.
+- **Dashboard check:** `infrastructure/observability/grafana/check_dashboards.py` runs in CI. It
+  also requires every query to be filtered by `$service` and `$env`, so no panel can silently
+  show other services' data.
+- **New required secret:** Compose refuses to start without `GRAFANA_ADMIN_PASSWORD` in `.env`.
+- **Verified end to end** in a separate Compose project:
+  - Every dashboard query returns data for `checkout-api`, through Grafana's query API as well as
+    the backends directly. For `inventory-api`, the dependency and checkout-outcome panels are
+    empty, which is correct.
+  - Chaos shows in latency (about 200ms added), error rate and dependency errors.
+  - One trace in Tempo holds the three spans from both services, and the matching log lines in
+    Loki carry its trace id.
+  - Forged `tenant*` attributes in spans, logs and resources didn't reach Tempo or Loki;
+    `keep.me` did.
+  - Not verified: the click-through links in the Grafana UI. These run in the browser, so only
+    the queries behind them were tested.

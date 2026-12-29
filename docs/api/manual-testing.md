@@ -202,7 +202,8 @@ curl -s "$API/applications?limit=1&offset=1" $(hdr dev-viewer $DEMO) | pp   # se
 ## Telemetry from the sample app
 
 Generating traffic, injecting failures and querying metrics, logs and traces is covered in
-[`../observability/sample-app-telemetry.md`](../observability/sample-app-telemetry.md).
+[`../observability/sample-app-telemetry.md`](../observability/sample-app-telemetry.md). Viewing
+and interpreting it in Grafana is covered in [`../observability/grafana.md`](../observability/grafana.md).
 
 ## Interactive alternative
 

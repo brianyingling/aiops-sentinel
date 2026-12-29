@@ -1,17 +1,21 @@
 # AIOps Sentinel — starter blueprint
 
 A runnable foundation for the first vertical slice: tenant-scoped application registry,
-incident/evidence APIs, PostgreSQL, Prometheus, OpenTelemetry Collector, and a
+incident/evidence APIs, PostgreSQL, an observability stack (OpenTelemetry Collector,
+Prometheus, Loki, Tempo, Grafana), and a
 human-gated LangGraph investigation skeleton.
 
 ## Quick start
 
-1. Copy `.env.example` to `.env` and change `POSTGRES_PASSWORD` and `APP_SECRET`.
+1. Copy `.env.example` to `.env` and change `POSTGRES_PASSWORD`, `APP_SECRET` and
+   `GRAFANA_ADMIN_PASSWORD`.
 2. Run `docker compose up --build`. The API container applies database migrations
    (`alembic upgrade head`) before starting.
 3. Open:
    - API docs: http://localhost:8000/docs
    - Prometheus: http://localhost:9090
+   - Grafana: http://localhost:3000 (user `admin`, password `GRAFANA_ADMIN_PASSWORD`); opens on the
+     Service overview dashboard. Loki (:3100) and Tempo (:3200) are on `127.0.0.1` for direct queries.
    - Sample app: http://localhost:8081/healthz (`checkout-api`) and http://localhost:8082/healthz (`inventory-api`)
 4. Create an organization (you become its owner), a project in it, then an application:
 
@@ -87,11 +91,14 @@ over, run `docker compose down -v`, then `up` and seed again.
   cross-tenant links.
 - Role-based permissions (owner, admin, engineer, approver, viewer) enforced in the service
   layer; see [`docs/architecture/permissions.md`](docs/architecture/permissions.md).
-- Docker Compose for API, PostgreSQL, Prometheus, OpenTelemetry Collector and the sample app.
+- Docker Compose for API, PostgreSQL, the observability stack and the sample app.
 - An instrumented sample workload (`sample_apps/checkout/`): `checkout-api` calling
   `inventory-api`, with traces, metrics and JSON logs over OTLP and runtime chaos switches.
-  The collector exposes the metrics to Prometheus and drops any sender-supplied `tenant*`
-  attributes. See [`docs/observability/sample-app-telemetry.md`](docs/observability/sample-app-telemetry.md).
+  The collector sends metrics to Prometheus, logs to Loki and traces to Tempo, and drops any
+  sender-supplied `tenant*` attributes. Grafana is provisioned with all three data sources
+  (logs and traces link to each other) and a Service overview dashboard: rate, errors,
+  p50/p95/p99, dependency latency, CPU, memory, logs and error traces for one service. How to
+  read it: [`docs/observability/grafana.md`](docs/observability/grafana.md). See [`docs/observability/sample-app-telemetry.md`](docs/observability/sample-app-telemetry.md).
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
 - A deterministic remediation allowlist. No arbitrary shell execution.
 
@@ -118,7 +125,8 @@ revision refuses to run over the old free-form tenant ids.
 - `backend/migrations/` — Alembic environment and revisions.
 - `backend/app/tenants/` — tenant identity and request context.
 - `backend/app/intelligence/` — LangGraph investigation workflow skeleton.
-- `infrastructure/observability/` — Prometheus and OpenTelemetry Collector config.
+- `infrastructure/observability/` — Collector, Prometheus, Loki and Tempo config; Grafana
+  provisioning and dashboards in `grafana/`.
 - `sample_apps/checkout/` — instrumented sample workload (separate from the backend; own tests).
 
 See "Current layout and deviations" in `docs/AIOps_Sentinel_Roadmap_Updated.md` for how
@@ -134,7 +142,9 @@ This is a scaffold, not a production-ready SaaS. Before production:
 - Replace the development identity headers.
 - Configure durable LangGraph checkpointing and resume approval through an authenticated
   endpoint. The included graph is intentionally minimal.
-- Add authentication to Prometheus and restrict its network exposure.
+- Add authentication to Prometheus, Loki and Tempo and restrict their network exposure.
+- Separate tenants in Loki and Tempo (`X-Scope-OrgID`), set by the ingestion gateway from the
+  sender's credential. Today both run single-tenant.
 - Add tests, tracing, structured logging, backups, and deployment hardening.
 
 ## API
