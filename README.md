@@ -97,7 +97,8 @@ over, run `docker compose down -v`, then `up` and seed again.
   The collector sends metrics to Prometheus, logs to Loki and traces to Tempo, and drops any
   sender-supplied `tenant*` attributes. Grafana is provisioned with all three data sources
   (logs and traces link to each other) and a Service overview dashboard: rate, errors,
-  p50/p95/p99, dependency latency, CPU, memory, logs and error traces for one service. See [`docs/observability/sample-app-telemetry.md`](docs/observability/sample-app-telemetry.md).
+  p50/p95/p99, dependency latency, CPU, memory, logs and error traces for one service. How to
+  read it: [`docs/observability/grafana.md`](docs/observability/grafana.md). See [`docs/observability/sample-app-telemetry.md`](docs/observability/sample-app-telemetry.md).
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
 - A deterministic remediation allowlist. No arbitrary shell execution.
 

@@ -11,6 +11,9 @@ The design and decisions are in
 [`architecture/step-4-observability-backends.md`](../architecture/step-4-observability-backends.md)
 (the backends and dashboards).
 
+For a Grafana walkthrough (signing in, a scripted failure scenario, what each dashboard panel
+means and how to tell failure modes apart), see [`grafana.md`](grafana.md).
+
 ```text
 load.py ──▶ checkout-api :8081 ──HTTP──▶ inventory-api :8082
                │                            │
