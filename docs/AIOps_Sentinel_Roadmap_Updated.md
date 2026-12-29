@@ -175,6 +175,9 @@ measure false positives.
 **Acceptance:** controlled failures produce scoped alerts with
 timestamps, affected services, and telemetry links.
 
+**Implementation plan:** see
+[`architecture/step-5-deterministic-detection.md`](architecture/step-5-deterministic-detection.md).
+
 ### Step 6 --- Correlate alerts into incidents
 
 Group by application, service dependencies, time window, trace context,
