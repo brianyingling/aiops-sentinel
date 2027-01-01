@@ -87,7 +87,7 @@ def test_seeded_project_and_services(client, seeded):
     assert client.get(f"/api/v1/projects/{DEMO_PROJECT_ID}", headers=h).json()["name"] == "Storefront"
     assert client.get(f"/api/v1/applications/{DEMO_APP_ID}", headers=h).json()["project_id"] == DEMO_PROJECT_ID
     services = client.get(f"/api/v1/applications/{DEMO_APP_ID}/services", headers=h).json()["items"]
-    assert sorted(s["name"] for s in services) == ["checkout-api", "checkout-worker"]
+    assert sorted(s["name"] for s in services) == ["checkout-api", "checkout-worker", "inventory-api"]
 
 
 def test_each_seeded_remediation_scenario_works(client, seeded):

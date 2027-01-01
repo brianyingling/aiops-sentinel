@@ -5,8 +5,9 @@ findings (`evaluate`). Queries return per-minute values: `increase(...[1m])` sam
 A rule only counts points inside its own window, so the caller may fetch a little more.
 
 A finding is BREACH, CLEAR or INSUFFICIENT_DATA. INSUFFICIENT_DATA means there is too little
-traffic (or no history) to judge. The hysteresis treats it as clear: an alert with no evidence
-left resolves instead of firing forever.
+traffic (or no history) to judge. The hysteresis treats it as clear while nothing is firing, and
+holds a firing alert (see hysteresis.py), so an alert can't resolve just because its evidence
+went away.
 
 Every rule has the same `evaluate(data, now, sel, *, last_seen_at=None)`. `sel` is the
 service's label selector (used to report the exact query). `last_seen_at` is the service's last
@@ -197,6 +198,10 @@ class TrafficDrop:
     Missing minutes in the recent window count as zero traffic (a service that stops reporting
     sends nothing). The baseline needs at least half of its minutes present, so a service that
     just started isn't judged against an hour it wasn't running.
+
+    Without a usable baseline the rule can't call a drop, but it can still see traffic: a recent
+    rate of at least `min_baseline_rps` is CLEAR rather than INSUFFICIENT_DATA. Otherwise a firing
+    alert would be held for up to an hour after traffic came back, until the baseline refilled.
     """
 
     drop_ratio: float = 0.5
@@ -231,27 +236,19 @@ class TrafficDrop:
             evidence=evidence,
         )
         needed_minutes = self.baseline_seconds // STEP_SECONDS // 2
+        no_baseline = None
         if len(baseline_minutes) < needed_minutes:
-            return [
-                Finding(
-                    self.rule,
-                    Status.INSUFFICIENT_DATA,
-                    f"Only {len(baseline_minutes)} minutes of baseline history; {needed_minutes} needed.",
-                    None,
-                    **common,
-                )
-            ]
-        if baseline_rps < self.min_baseline_rps:
-            return [
-                Finding(
-                    self.rule,
-                    Status.INSUFFICIENT_DATA,
-                    f"Baseline traffic is {baseline_rps:.3f} req/s, below the {self.min_baseline_rps:g} req/s "
-                    "needed to judge a drop.",
-                    None,
-                    **common,
-                )
-            ]
+            no_baseline = f"Only {len(baseline_minutes)} minutes of baseline history; {needed_minutes} needed."
+        elif baseline_rps < self.min_baseline_rps:
+            no_baseline = (
+                f"Baseline traffic is {baseline_rps:.3f} req/s, below the {self.min_baseline_rps:g} req/s "
+                "needed to judge a drop."
+            )
+        if no_baseline:
+            if recent_rps >= self.min_baseline_rps:
+                summary = f"{no_baseline} Traffic is flowing ({recent_rps:.2f} req/s), so there is no drop to report."
+                return [Finding(self.rule, Status.CLEAR, summary, recent_rps, **common)]
+            return [Finding(self.rule, Status.INSUFFICIENT_DATA, no_baseline, None, **common)]
         breached = recent_rps < limit
         summary = (
             f"Traffic over the last {self.recent_seconds // 60} min was {recent_rps:.2f} req/s against a baseline "
@@ -320,8 +317,12 @@ class MissingHeartbeat:
 
 @dataclass(frozen=True)
 class DependencyFailure:
-    """Share of outgoing HTTP calls to each dependency that failed (5xx, timeout or connection
-    error: the instrumentation sets `error_type` on all of them). One finding per dependency."""
+    """Share of outgoing HTTP calls to each dependency that failed, i.e. got an error response
+    (the instrumentation sets `error_type`). One finding per dependency.
+
+    Calls that never connect (the dependency is down) are not recorded by the httpx
+    instrumentation at all, so they don't show here: the caller's error_rate and the
+    dependency's missing_heartbeat report that case (seen live in part 2)."""
 
     threshold: float = 0.10
     min_calls: float = 20

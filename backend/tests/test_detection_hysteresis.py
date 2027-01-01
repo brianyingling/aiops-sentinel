@@ -48,3 +48,30 @@ def test_custom_counts():
 def test_counts_must_be_positive():
     with pytest.raises(ValueError):
         step(TrackState(), True, fire_after=0)
+
+
+# --- unknown evaluations (INSUFFICIENT_DATA, passed as None) ---
+
+
+def test_unknown_counts_as_clear_when_not_firing():
+    _, transitions = run([True, None, True, None])
+    assert Transition.FIRE not in transitions
+
+
+def test_unknown_holds_a_firing_alert():
+    # An outage: the alert fires, then traffic collapses and the rule can no longer judge.
+    state, transitions = run([True, True] + [None] * 20)
+    assert transitions[2:] == [Transition.HOLD] * 20
+    assert state.firing
+
+
+def test_hold_keeps_the_counters():
+    state, _ = run([True, True, False, False])
+    held, transition = step(state, None)
+    assert transition is Transition.HOLD and held == state
+
+
+def test_resolves_only_on_real_clears_after_a_hold():
+    _, transitions = run([True, True, False, None, None, False, None, False])
+    assert transitions.count(Transition.RESOLVE) == 1
+    assert transitions[-1] is Transition.RESOLVE  # the third real clear

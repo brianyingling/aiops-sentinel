@@ -38,7 +38,8 @@ OTHER_PROJECT_ID = _id(12)
 DEMO_APP_ID = _id(101)
 OTHER_APP_ID = _id(102)
 DEMO_API_SERVICE_ID = _id(111)
-DEMO_WORKER_SERVICE_ID = _id(112)
+DEMO_WORKER_SERVICE_ID = _id(112)  # never sends telemetry: shows as "never seen", not as an alert
+DEMO_INVENTORY_SERVICE_ID = _id(113)  # the sample inventory-api, so detection watches both sample services
 DEMO_INCIDENT_ID = _id(201)
 # Pending remediation actions on the demo incident, one per scenario, so each can be tried on a fresh
 # seed. (A decided action stays decided: re-running the seed never resets it.)
@@ -184,6 +185,16 @@ def seed(db: Session) -> SeedResult:
     _ensure(
         db,
         result,
+        Service,
+        DEMO_INVENTORY_SERVICE_ID,
+        "service inventory-api",
+        tenant_id=DEMO_ORG_ID,
+        application_id=DEMO_APP_ID,
+        name="inventory-api",
+    )
+    _ensure(
+        db,
+        result,
         Incident,
         DEMO_INCIDENT_ID,
         "incident on checkout-api",
@@ -223,7 +234,8 @@ def _summary(result: SeedResult) -> str:
         f"Demo project (Storefront): {DEMO_PROJECT_ID}",
         f"Other project:             {OTHER_PROJECT_ID}",
         f"Demo application: {DEMO_APP_ID}",
-        f"Demo services:    {DEMO_API_SERVICE_ID} (checkout-api), {DEMO_WORKER_SERVICE_ID} (checkout-worker)",
+        f"Demo services:    {DEMO_API_SERVICE_ID} (checkout-api), {DEMO_WORKER_SERVICE_ID} (checkout-worker),",
+        f"                  {DEMO_INVENTORY_SERVICE_ID} (inventory-api)",
         f"Demo incident:    {DEMO_INCIDENT_ID}",
         "Pending remediation actions:",
         f"  {DEMO_REMEDIATION_ID}  approve as dev-approver",

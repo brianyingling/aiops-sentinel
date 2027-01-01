@@ -1,6 +1,6 @@
 # Step 5 plan: deterministic detection
 
-Status: **in progress.** Part 1 (alert model and rule engine) is done; see "Progress" at the end. This is the plan for roadmap Step 5 in
+Status: **in progress.** Parts 1 (alert model and rule engine) and 2 (detection worker) are done; see "Progress" at the end. This is the plan for roadmap Step 5 in
 [`AIOps_Sentinel_Roadmap_Updated.md`](../AIOps_Sentinel_Roadmap_Updated.md). It builds on the
 telemetry from [Step 3](step-3-instrumented-sample-api.md) and the backends from
 [Step 4](step-4-observability-backends.md).
@@ -169,7 +169,8 @@ before real tenants share a deployment. The README's production limitations will
   - inventory `error_rate` 0.3: `dependency_failure` on checkout-api (dependency
     `inventory-api`) and `error_rate` on both services;
   - inventory `latency_ms` 800: `latency_p95` on both;
-  - stopping inventory-api's container: `missing_heartbeat` on inventory-api;
+  - stopping inventory-api's container: `missing_heartbeat` on inventory-api, within about 5
+    minutes (collector expiry, the 2-minute timeout, then 2 breaches);
   - stopping the load script: `traffic_drop` on checkout-api.
 - Each alert resolves on its own within a few minutes of the failure ending.
 - `GET /api/v1/alerts` shows them to every role in the owning organization, and to no one
@@ -213,3 +214,78 @@ Settled during the build:
 - **Left for part 2:** where the hysteresis counters and `last_seen_at` are stored between
   cycles, so a worker restart doesn't reset them.
 
+
+### Part 2: detection worker (done)
+
+- **Code:**
+  - `backend/app/detection/worker.py`: `python -m app.detection.worker`, the `detector` Compose
+    service. `run_cycle` does one cycle against any telemetry source, and `Prometheus` is the
+    real one.
+  - `backend/app/services/detection.py`: `DetectionService`, which turns findings into tracks
+    and alerts.
+  - `SystemContext` in `backend/app/tenants/models.py`.
+- **Schema:** migration `0006` adds `detection_tracks` and `alerts.data_missing_since`.
+- **Tests:** `tests/test_detection_worker.py` drives whole cycles against a fake source that
+  answers the rules' PromQL from a per-minute scenario. Every cycle uses a fresh session, so the
+  tests also prove the state survives a restart.
+
+Settled during the build:
+
+- **Where the state lives:** `detection_tracks`, one row per (tenant, service, rule, dependency).
+  It holds the hysteresis counters, the evaluation time they last advanced at and, for
+  `missing_heartbeat`, `last_seen_at`. Whether a track is firing isn't stored: it is whether a
+  firing alert exists, so the two can't disagree.
+- **Missing data holds a firing alert.** Part 1 counted INSUFFICIENT_DATA as clear, so a
+  collapse in traffic during an outage would resolve the very alerts describing it. Now the
+  hysteresis has a `HOLD` transition: while an alert is firing, too little data adds neither a
+  breach nor a clear, and the alert's `data_missing_since` is set. While nothing is firing,
+  INSUFFICIENT_DATA still counts as clear, so sparse traffic never opens an alert. A
+  dependency that disappears from the results altogether (no calls at all) is treated the same
+  way.
+- **`traffic_drop` is CLEAR, not INSUFFICIENT_DATA, when traffic flows but there is no usable
+  baseline.** Otherwise a held traffic-drop alert would stay open for up to an hour after
+  traffic returned, until the baseline hour refilled.
+- **One count per minute.** Evaluation times are aligned to the minute and delayed 20 s
+  (`DETECTION_DELAY_SECONDS`) so the minute has been exported and scraped. A track ignores an
+  evaluation at or before the one it last advanced at. Found live: a restarted worker ran a
+  cycle at once, judged the minute its predecessor had just judged, and fired an alert a cycle
+  early.
+- **Permissions:** the worker acts per tenant as `SystemContext.detector(tenant_id)`, with `read`
+  plus the system-only `record_detections`. No role holds that permission, so no person can
+  write alerts. `test_permissions.py` checks it against the doc. Listing the tenants that
+  have services is the only cross-tenant read, and it returns ids only.
+- **An alert shows its worst observation.** `started_at` is when the alert fired (the second
+  breach). A later breach replaces the summary, value, evidence and severity only if it is at
+  least as bad (lower is worse for `traffic_drop`, higher for the rest). Milder breaches and
+  clears leave them. Found live: refreshing on every breach left a 30% error spike showing
+  7.2% and "warning", the last breach on the way down.
+- **`dependency_failure` can't see refused connections.** The httpx instrumentation records
+  no client metric for a call that never connects. With inventory stopped, checkout's calls
+  to it simply vanished from the metric. The caller's `error_rate` and the dependency's
+  `missing_heartbeat` cover that case, so the rule stays as it is. The "Done when" list is
+  adjusted below.
+- **Failures:** a query error skips that rule for that service. An unreachable Prometheus ends
+  the cycle. Either way nothing that rule owns changes. An unexpected error in one service is
+  logged and rolled back, and the other services are still evaluated.
+- **The collector** forgets a silent series after 1 minute (`metric_expiration`, default 5).
+- **One worker per database.** Re-evaluating a minute is harmless, but two concurrent workers
+  could race to open the same alert. The partial unique index would reject the second, and
+  that service's cycle would roll back.
+
+Verified live on the full Compose stack (a separate Compose project), with 5 requests/s from
+`load.py`:
+
+| Failure (start) | Alerts fired (cycle) | Resolved |
+|---|---|---|
+| Healthy traffic, 8 min | none | |
+| Inventory `error_rate` 0.3 (15:14) | `error_rate` on both services (15:16), `dependency_failure` checkout → `inventory-api` (15:18) | 15:26–15:27 |
+| Detector restarted mid-incident (15:16:48) | no change: the minute it re-judged was ignored | |
+| Inventory `latency_ms` 800 (15:28) | `latency_p95` on both (15:31) | 15:40 |
+| `inventory-api` stopped (15:46:47) | checkout `error_rate`, critical (15:49); inventory `missing_heartbeat`, critical, and `traffic_drop` (15:51) | heartbeat 15:55, after restart at 15:51:49; the rest 15:59 |
+| Load stopped (15:59:50) | `traffic_drop` on checkout-api (16:06) and inventory-api (16:07) | |
+
+No alert fired outside the failures, and none fired twice for one failure. The recovery
+phases were 8 minutes, so every alert resolved before the next failure started. A second run on the worst-observation fix: a
+5-minute inventory `error_rate` 0.3 spike left checkout's and inventory's `error_rate` alerts
+resolved at their peaks (28% and 27%) and critical. Resuming the load resolved both
+`traffic_drop` alerts after about 8 minutes.

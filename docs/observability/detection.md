@@ -1,0 +1,123 @@
+# Detection: watch the detector open and resolve alerts
+
+The `detector` service (Step 5) checks every registered service against Prometheus once a
+minute and opens and resolves alerts. It is deterministic code, never the LLM. The rules and
+their thresholds are in
+[`architecture/step-5-deterministic-detection.md`](../architecture/step-5-deterministic-detection.md).
+
+There is no alerts API yet (Step 5, part 3), so this guide reads alerts straight from Postgres.
+
+## 1. Start it
+
+From the repo root:
+
+```bash
+docker compose up -d --build                 # --build: the backend image gained a dependency
+docker compose exec api python -m app.dev.seed   # registers inventory-api as well
+```
+
+The seed registers three services in Demo Org's `checkout-api` application: `checkout-api` and
+`inventory-api`, which the sample app runs, and `checkout-worker`, which sends no telemetry. A
+service that has never reported is shown as "never seen", not alerted on.
+
+Follow the detector:
+
+```bash
+docker compose logs -f detector
+```
+
+Each cycle logs one line, about 20 seconds past the minute, for the minute that just ended:
+
+```text
+INFO sentinel.detector cycle {"evaluated_at": "2027-01-01T15:12:00+00:00", "services": 3, "transitions": [], "errors": []}
+```
+
+`transitions` lists every alert that fired, updated, was held or resolved in that cycle.
+`errors` lists rules it couldn't evaluate (for example, Prometheus down). A rule it couldn't
+evaluate changes nothing: an outage of Prometheus never resolves an alert or raises a heartbeat
+alert.
+
+If the first cycle after `up` logs a database error, the API hadn't finished its migrations
+yet. The next cycle retries.
+
+## 2. Look at the alerts
+
+```bash
+docker compose exec postgres psql -U sentinel -d sentinel -c "
+  select s.name as service, a.rule, a.dependency, a.state, a.severity,
+         a.started_at, a.resolved_at, a.data_missing_since, round(a.observed_value::numeric, 3) as value
+  from alerts a join services s on s.id = a.service_id
+  order by a.started_at desc limit 20"
+```
+
+(Use your `POSTGRES_USER` and `POSTGRES_DB` if you changed them in `.env`.)
+
+Each alert also stores the `summary` sentence, the `threshold`, the `window_seconds`, the exact
+PromQL in `query`, and in `evidence` the data points the decision was based on. You can paste
+the query into Prometheus (http://localhost:9090) or Grafana Explore to see the same numbers.
+
+## 3. Cause failures and watch them
+
+Send steady traffic in one terminal (see [`grafana.md`](grafana.md), section 2):
+
+```bash
+python3 sample_apps/checkout/load.py --rps 5
+```
+
+Then, in another terminal, try the scenarios below. Reset chaos afterwards with
+`curl -s -X POST localhost:8082/chaos -H 'Content-Type: application/json' -d '{}'`.
+
+| Do this | Alerts | Fired after (measured) |
+|---|---|---|
+| Inventory fails 30%: `curl -s -X POST localhost:8082/chaos -H 'Content-Type: application/json' -d '{"error_rate": 0.3}'` | `error_rate` on `inventory-api` and on `checkout-api` (which answers 502), and `dependency_failure` on `checkout-api` with dependency `inventory-api` | 2–4 min |
+| Inventory slow: `-d '{"latency_ms": 800}'` | `latency_p95` on both services | about 3 min |
+| Stop inventory: `docker compose stop inventory-api` | `missing_heartbeat` (critical) and `traffic_drop` on `inventory-api`, and `error_rate` (critical) on `checkout-api` | 2–5 min |
+| Stop the load script, after at least 30 minutes of traffic | `traffic_drop` on `checkout-api`, and on `inventory-api`, whose only traffic comes from checkout | about 6–7 min |
+
+Stopping inventory gives no `dependency_failure`: calls that can't connect aren't recorded by
+the sample app's HTTP instrumentation at all, so there is nothing to count. Checkout's
+`error_rate` and inventory's `missing_heartbeat` report it instead. One failure raising several
+alerts is expected for now; grouping them into one incident is Step 6.
+
+How long it takes:
+
+- **Firing** needs 2 consecutive breaching cycles, once the rule's window shows the problem:
+  with 30% errors, the 5-minute error-rate window crosses 5% within the first minute, so the
+  alert comes 2–3 minutes after you inject the failure.
+- **`missing_heartbeat`** is the slowest, about 4–5 minutes: the collector keeps serving a
+  silent series for 1 minute, the rule waits for 2 minutes of silence, then needs 2 breaching
+  cycles.
+- **An alert shows its worst reading.** The value, summary, evidence and severity are those of
+  the worst breach while it fired, so after a 30% error spike it still says 30% and critical.
+- **Resolving** needs 3 consecutive clear cycles, after the bad minutes have left the
+  5-minute window. Expect about 7 minutes after you remove the failure.
+- **`traffic_drop`** compares the last 10 minutes with the median of the hour before, and
+  needs at least 30 minutes of that hour. It isn't judged until then.
+
+## 4. Alerts that stay open while data is missing
+
+Most rules need a minimum volume to judge (20 requests or calls in their window). When traffic
+collapses during an incident, a firing alert is **held**, not resolved: its
+`data_missing_since` column is set, and the alert only resolves on real clear evaluations once
+traffic returns. So if you stop the load script and the chaos at the same time, the alerts stay
+firing until you send traffic again. This is deliberate: an outage shouldn't look like a
+recovery.
+
+## 5. Troubleshooting
+
+- **No alerts, and `"services": 0`:** the seed hasn't run in this database. Run it.
+- **`"services": 3` but nothing fires:** check that the sample app is sending metrics. In
+  Prometheus, `http_server_request_duration_seconds_count{service_name="checkout-api"}` should
+  have data. Check that the registered application's environment (`development` for the seed)
+  matches `deployment_environment` on the series.
+- **`errors` mention Prometheus:** `docker compose ps prometheus`; the detector reaches it at
+  `http://prometheus:9090` (`PROMETHEUS_URL`).
+- **Heartbeat alerts take about 5 minutes:** expected, see section 3. The collector forgets a
+  silent series after `metric_expiration` (1 minute) in
+  `infrastructure/observability/otel-collector.yml`, and the rule's timeout is 2 minutes.
+- **Cycles are late or skipped in the log:** the Docker VM was paused (for example, the Mac
+  slept). Each cycle judges the latest finished minute and never counts one twice, so alerts
+  are only delayed.
+- **Tenancy caveat:** telemetry carries no tenant yet, so two organizations that register the
+  same service name in the same environment both alert on that service's metrics. Fine for the
+  local stack; fixed by the ingestion gateway later.

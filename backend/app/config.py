@@ -9,6 +9,12 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "staging", "production"] = "production"
     database_url: str = "sqlite:///./sentinel.db"
     app_secret: str = "dev-only-change-me"
+    # Detection worker (app/detection/worker.py).
+    prometheus_url: str = "http://localhost:9090"
+    detection_interval_seconds: int = 60
+    # How long after each interval boundary a cycle runs, so the last minute has been exported
+    # (every 10s) and scraped (every 15s) before it is judged.
+    detection_delay_seconds: int = 20
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

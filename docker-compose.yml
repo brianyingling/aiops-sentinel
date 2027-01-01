@@ -11,6 +11,25 @@ services:
         condition: service_healthy
     volumes: ["./backend:/app"]
 
+  # Deterministic detection (Step 5): evaluates the rules against Prometheus every minute and
+  # opens and resolves alerts. Same image as the API, which applies migrations on start; until
+  # it has, cycles fail and retry.
+  detector:
+    build: ./backend
+    command: ["python", "-m", "app.detection.worker"]
+    env_file: .env
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      PROMETHEUS_URL: http://prometheus:9090
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+      prometheus:
+        condition: service_started
+    volumes: ["./backend:/app"]
+
   postgres:
     image: postgres:16
     environment:

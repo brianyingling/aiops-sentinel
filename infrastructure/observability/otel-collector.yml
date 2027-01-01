@@ -55,6 +55,10 @@ exporters:
   # Prometheus scrapes this endpoint (see prometheus.yml).
   prometheus:
     endpoint: 0.0.0.0:8889
+    # Stop serving a series 1 minute after its last update (default 5m), so a dead service's
+    # series disappear quickly and the detector's missing_heartbeat rule sees the silence.
+    # Services export every 10s, so a live series never comes close.
+    metric_expiration: 1m
     # Copy the service identity from each resource onto every series as labels (service_name,
     # service_version, deployment_environment), so metrics can be filtered by it directly.
     resource_constant_labels:

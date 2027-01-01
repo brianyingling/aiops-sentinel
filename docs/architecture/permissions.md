@@ -30,6 +30,18 @@ Change both together.
   can't change projects, applications or services.
 - **Viewers are read-only.**
 
+### System permissions
+
+Background processes act in an organization through a `SystemContext`
+(`backend/app/tenants/models.py`) instead of a membership. It carries an explicit permission set
+rather than a role, and only background entry points build one, never request handling. These
+permissions exist only for such contexts; no role holds them, so no person can perform them
+through the API.
+
+| System permission | What it allows | Held by |
+|---|---|---|
+| `record_detections` | Open, update and resolve alerts, and store detection state | The detection worker (`system:detector`), which also holds `read` |
+
 ## Member management rules
 
 These apply on top of `manage_members`:

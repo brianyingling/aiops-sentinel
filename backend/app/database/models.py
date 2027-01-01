@@ -244,6 +244,10 @@ class Alert(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     last_evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set while the alert is firing but its rule has too little data to judge (e.g. traffic
+    # stopped during an outage). The alert is held open, not resolved; cleared by the next real
+    # evaluation.
+    data_missing_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (
         ForeignKeyConstraint(
             ["tenant_id", "application_id", "service_id"],
@@ -262,4 +266,37 @@ class Alert(Base):
             postgresql_where=text("state = 'firing'"),
         ),
         Index("ix_alerts_tenant_started", "tenant_id", "started_at"),
+    )
+
+
+class DetectionTrack(Base):
+    """The detection worker's memory for one (tenant, service, rule, dependency) between cycles, so a
+    restart doesn't reset it: the hysteresis counters (app/detection/hysteresis.py) and, for
+    missing_heartbeat, when the service last reported.
+
+    Whether the track is firing is not stored here: it is whether a firing alert exists, so the two
+    can't disagree.
+    """
+
+    __tablename__ = "detection_tracks"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    application_id: Mapped[str] = mapped_column(String(36), index=True)
+    service_id: Mapped[str] = mapped_column(String(36), index=True)
+    rule: Mapped[AlertRule] = mapped_column(_str_enum(AlertRule, "alert_rule", 40))
+    dependency: Mapped[str] = mapped_column(String(200), default="")
+    breaches: Mapped[int] = mapped_column(default=0)  # consecutive breaching evaluations
+    clears: Mapped[int] = mapped_column(default=0)  # consecutive clear evaluations
+    # missing_heartbeat only: the newest telemetry time seen, kept after the series leaves Prometheus.
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The evaluation time (an interval boundary) the counters last advanced at. An evaluation at or
+    # before it is ignored, so a restart or an overlapping run can't count one minute twice.
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "application_id", "service_id"],
+            ["services.tenant_id", "services.application_id", "services.id"],
+            name="fk_detection_tracks_tenant_application_service",
+        ),
+        UniqueConstraint("tenant_id", "service_id", "rule", "dependency"),
     )
