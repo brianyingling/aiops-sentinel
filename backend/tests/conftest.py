@@ -73,3 +73,33 @@ def create_app(client, headers: dict, name: str, **fields):
     """POST an application into the organization's test project; returns the response."""
     payload = {"name": name, "project_id": project_id(headers), **fields}
     return client.post("/api/v1/applications", json=payload, headers=headers)
+
+
+def insert_alert(tenant_id: str, application_id: str, service_id: str, **fields) -> str:
+    """Insert an alert directly, since only the detection worker creates them; returns its id."""
+    from datetime import datetime, timezone
+
+    from app.database.models import Alert, AlertRule, AlertSeverity, AlertState
+    from app.database.session import SessionLocal
+
+    started = fields.pop("started_at", datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc))
+    values = dict(
+        rule=AlertRule.ERROR_RATE,
+        dependency="",
+        severity=AlertSeverity.WARNING,
+        state=AlertState.FIRING,
+        summary="12.0% of 600 requests failed (above the 5.0% threshold).",
+        observed_value=0.12,
+        threshold=0.05,
+        window_seconds=300,
+        query='sum(increase(http_server_request_duration_seconds_count{service_name="svc"}[1m]))',
+        evidence={"requests": 600, "errors": 72},
+        started_at=started,
+        last_evaluated_at=started,
+    )
+    values.update(fields)
+    with SessionLocal() as db:
+        alert = Alert(tenant_id=tenant_id, application_id=application_id, service_id=service_id, **values)
+        db.add(alert)
+        db.commit()
+        return alert.id

@@ -114,6 +114,7 @@ ACTIONS = {
     ),
     "list incidents": (Permission.READ, lambda o, h: o["client"].get("/api/v1/incidents", headers=h)),
     "list members": (Permission.READ, lambda o, h: o["client"].get("/api/v1/members", headers=h)),
+    "list alerts": (Permission.READ, lambda o, h: o["client"].get("/api/v1/alerts", headers=h)),
     "create project": (
         Permission.MANAGE_RESOURCES,
         lambda o, h: o["client"].post("/api/v1/projects", json={"name": _uniq()}, headers=h),
