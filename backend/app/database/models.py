@@ -2,7 +2,18 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, ForeignKeyConstraint, Index, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Enum,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .session import Base
@@ -125,6 +136,9 @@ class Service(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (
         UniqueConstraint("application_id", "name"),
+        # Lets children (alerts) reference a service together with its application and tenant, so
+        # the database rejects a service paired with another application or organization.
+        UniqueConstraint("tenant_id", "application_id", "id"),
         _tenant_fk("application_id", "applications", "fk_services_tenant_application"),
     )
 
@@ -169,3 +183,83 @@ class RemediationAction(Base):
     approved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (_tenant_fk("incident_id", "incidents", "fk_remediation_actions_tenant_incident"),)
+
+
+class AlertRule(enum.StrEnum):
+    """Detection rules (app/detection/rules.py). Stored with a check constraint, so adding one needs
+    a migration."""
+
+    ERROR_RATE = "error_rate"
+    LATENCY_P95 = "latency_p95"
+    TRAFFIC_DROP = "traffic_drop"
+    MISSING_HEARTBEAT = "missing_heartbeat"
+    DEPENDENCY_FAILURE = "dependency_failure"
+
+
+class AlertSeverity(enum.StrEnum):
+    WARNING = "warning"
+    CRITICAL = "critical"
+
+
+class AlertState(enum.StrEnum):
+    FIRING = "firing"
+    RESOLVED = "resolved"
+
+
+def _str_enum(enum_cls: type[enum.StrEnum], name: str, length: int) -> Enum:
+    return Enum(
+        enum_cls,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=length,
+        values_callable=lambda e: [m.value for m in e],
+    )
+
+
+class Alert(Base):
+    """A deterministic detection result for one service: which rule breached, what was observed, the
+    threshold, the window, the exact query and a snapshot of the data points it was based on.
+
+    At most one alert per (tenant, service, rule, dependency) is firing at a time; repeat breaches
+    update it. `dependency` is the downstream service for dependency_failure and "" otherwise
+    (not NULL, so the open-alert unique index treats "no dependency" as one value).
+    """
+
+    __tablename__ = "alerts"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    application_id: Mapped[str] = mapped_column(String(36), index=True)
+    service_id: Mapped[str] = mapped_column(String(36), index=True)
+    rule: Mapped[AlertRule] = mapped_column(_str_enum(AlertRule, "alert_rule", 40))
+    dependency: Mapped[str] = mapped_column(String(200), default="")
+    severity: Mapped[AlertSeverity] = mapped_column(_str_enum(AlertSeverity, "alert_severity", 20))
+    state: Mapped[AlertState] = mapped_column(_str_enum(AlertState, "alert_state", 20), default=AlertState.FIRING)
+    summary: Mapped[str] = mapped_column(Text)
+    observed_value: Mapped[float] = mapped_column()
+    threshold: Mapped[float] = mapped_column()
+    window_seconds: Mapped[int] = mapped_column()
+    query: Mapped[str] = mapped_column(Text)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_evaluated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "application_id", "service_id"],
+            ["services.tenant_id", "services.application_id", "services.id"],
+            name="fk_alerts_tenant_application_service",
+        ),
+        _tenant_fk("application_id", "applications", "fk_alerts_tenant_application"),
+        Index(
+            "uq_alerts_one_firing",
+            "tenant_id",
+            "service_id",
+            "rule",
+            "dependency",
+            unique=True,
+            sqlite_where=text("state = 'firing'"),
+            postgresql_where=text("state = 'firing'"),
+        ),
+        Index("ix_alerts_tenant_started", "tenant_id", "started_at"),
+    )

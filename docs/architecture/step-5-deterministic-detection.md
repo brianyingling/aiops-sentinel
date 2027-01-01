@@ -1,6 +1,6 @@
 # Step 5 plan: deterministic detection
 
-Status: **planned.** This is the plan for roadmap Step 5 in
+Status: **in progress.** Part 1 (alert model and rule engine) is done; see "Progress" at the end. This is the plan for roadmap Step 5 in
 [`AIOps_Sentinel_Roadmap_Updated.md`](../AIOps_Sentinel_Roadmap_Updated.md). It builds on the
 telemetry from [Step 3](step-3-instrumented-sample-api.md) and the backends from
 [Step 4](step-4-observability-backends.md).
@@ -176,3 +176,40 @@ before real tenants share a deployment. The README's production limitations will
   else.
 - The labeled replay runs in CI with no misses and no false positives on the quiet fixtures,
   and the per-rule report is recorded.
+
+## Progress
+
+### Part 1: alert model and rule engine (done)
+
+- **Code:** `backend/app/detection/`:
+  - `rules.py`: the five rules;
+  - `series.py`: series types and shared arithmetic;
+  - `hysteresis.py`: the fire/resolve state machine.
+- **Schema:** the `alerts` table in migration `0005`.
+- **Tests:** `tests/test_detection_rules.py`, `tests/test_detection_hysteresis.py` and
+  `tests/test_alerts_model.py`, passing on SQLite and Postgres.
+
+Settled during the build:
+
+- **Rule interface:** every rule has `queries(sel) → {name: QuerySpec}` and
+  `evaluate(data, now, sel, *, last_seen_at=None) → [Finding]`. The queries return per-minute
+  values (`increase(...[1m])`, step 60s), and a rule only counts points inside its own window.
+  So the worker can over-fetch, and gaps are simply missing points.
+- **p95 is computed in Python** from the summed bucket increases, with the same interpolation as
+  Prometheus' `histogram_quantile`. The alert's evidence then holds the bucket counts the number
+  came from.
+- **Heartbeat** uses `max(timestamp(target_info{...}))`, the time of the service's last sample,
+  together with the `last_seen_at` the worker remembers. That covers the time after the series
+  has left Prometheus' lookback.
+- **INSUFFICIENT_DATA counts as clear** in the hysteresis. A firing alert whose evidence goes
+  away (for example, traffic stops) resolves rather than firing forever, and the traffic and
+  heartbeat rules report the stop itself.
+- **`dependency` is `""`, not NULL,** when there is none, so the partial unique index
+  `uq_alerts_one_firing` (state = firing) also prevents duplicates for rules without a
+  dependency.
+- **Alerts reference `(tenant_id, application_id, service_id)`** → `services`. The migration
+  first adds `UNIQUE (tenant_id, application_id, id)` to `services`, which Postgres requires
+  before the foreign key can exist.
+- **Left for part 2:** where the hysteresis counters and `last_seen_at` are stored between
+  cycles, so a worker restart doesn't reset them.
+
