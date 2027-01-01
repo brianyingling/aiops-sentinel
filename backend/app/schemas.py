@@ -1,8 +1,9 @@
+from datetime import datetime, timezone
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .database.models import Environment, Role
+from .database.models import AlertRule, AlertSeverity, AlertState, Environment, Role
 
 T = TypeVar("T")
 
@@ -102,3 +103,48 @@ class EvidenceCreate(BaseModel):
 class ApprovalDecision(BaseModel):
     reason: str = Field(min_length=1, max_length=2000)
     approval_version: str
+
+
+class AlertLinks(BaseModel):
+    """Browser links to the telemetry behind an alert, over its time range (app/detection/links.py)."""
+
+    dashboard: str = Field(description="The Service overview dashboard for this service and environment")
+    explore: str = Field(description="The rule's PromQL in Grafana Explore")
+    prometheus: str = Field(description="The rule's PromQL in the Prometheus UI")
+    traces: str | None = Field(
+        description="Tempo search for failing or slow requests; null for rules with nothing to trace"
+    )
+
+
+class AlertOut(BaseModel):
+    id: str
+    application_id: str
+    service_id: str
+    service_name: str
+    environment: Environment
+    rule: AlertRule
+    dependency: str = Field(description='The downstream service for dependency_failure, otherwise ""')
+    severity: AlertSeverity
+    state: AlertState
+    summary: str
+    observed_value: float = Field(description="The worst reading while firing, in the rule's unit")
+    threshold: float
+    window_seconds: int
+    query: str = Field(description="The PromQL behind observed_value")
+    started_at: datetime
+    last_evaluated_at: datetime
+    resolved_at: datetime | None
+    data_missing_since: datetime | None = Field(
+        description="Set while the alert is held open because its rule has too little data to judge"
+    )
+    links: AlertLinks
+
+    @field_validator("started_at", "last_evaluated_at", "resolved_at", "data_missing_since")
+    @classmethod
+    def _as_utc(cls, value: datetime | None) -> datetime | None:
+        # SQLite returns naive datetimes; every alert time is stored as UTC.
+        return value.replace(tzinfo=timezone.utc) if value and value.tzinfo is None else value
+
+
+class AlertDetailOut(AlertOut):
+    evidence: dict[str, Any] = Field(description="The numbers and data points behind observed_value")

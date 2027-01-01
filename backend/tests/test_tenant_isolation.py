@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.database.models import RemediationAction
 from app.database.session import SessionLocal
 from app.main import app
-from tests.conftest import as_tenant, create_app, project_id
+from tests.conftest import as_tenant, create_app, insert_alert, project_id
 
 # Organization-agnostic routes: they act on the caller's own memberships, covered in test_organizations.
 UNSCOPED_PREFIXES = ("/api/v1/organizations",)
@@ -57,7 +57,10 @@ def world():
         db.commit()
         action_id = action.id
 
+    alert_id = insert_alert(org, app_id, svc.json()["id"])
+
     ids = {
+        "alert_id": alert_id,
         "project_id": proj,
         "application_id": app_id,
         "service_id": svc.json()["id"],
@@ -78,6 +81,8 @@ def _snapshot(world) -> dict:
         "services": get(f"/api/v1/applications/{ids['application_id']}/services"),
         "incidents": get("/api/v1/incidents"),
         "members": get("/api/v1/members"),
+        # Without links: a firing alert's links end at "now", so they change between calls.
+        "alerts": [{k: v for k, v in a.items() if k != "links"} for a in get("/api/v1/alerts")["items"]],
         "action_status": _action_status(ids["action_id"]),
     }
 
@@ -116,6 +121,8 @@ CASES = {
     ("POST", "/api/v1/members"): ("create", lambda ids: {"user": f"m-{uuid.uuid4()}", "role": "viewer"}),
     ("PATCH", "/api/v1/members/{user_id}"): ("path", {"role": "owner"}),
     ("DELETE", "/api/v1/members/{user_id}"): ("path", None),
+    ("GET", "/api/v1/alerts"): ("list", "alert_id"),
+    ("GET", "/api/v1/alerts/{alert_id}"): ("path", None),
 }
 
 

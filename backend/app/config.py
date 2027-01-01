@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     # How long after each interval boundary a cycle runs, so the last minute has been exported
     # (every 10s) and scraped (every 15s) before it is judged.
     detection_delay_seconds: int = 20
+    # Where a person's browser reaches Grafana and Prometheus, for the telemetry links in alert
+    # responses. Not the in-cluster addresses (http://prometheus:9090) the worker queries.
+    grafana_public_url: str = "http://localhost:3000"
+    prometheus_public_url: str = "http://localhost:9090"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 

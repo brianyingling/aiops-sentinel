@@ -1,6 +1,6 @@
 # Step 5 plan: deterministic detection
 
-Status: **in progress.** Parts 1 (alert model and rule engine) and 2 (detection worker) are done; see "Progress" at the end. This is the plan for roadmap Step 5 in
+Status: **in progress.** Parts 1 (alert model and rule engine), 2 (detection worker) and 3a (alerts API and links) are done; see "Progress" at the end. This is the plan for roadmap Step 5 in
 [`AIOps_Sentinel_Roadmap_Updated.md`](../AIOps_Sentinel_Roadmap_Updated.md). It builds on the
 telemetry from [Step 3](step-3-instrumented-sample-api.md) and the backends from
 [Step 4](step-4-observability-backends.md).
@@ -289,3 +289,30 @@ phases were 8 minutes, so every alert resolved before the next failure started. 
 5-minute inventory `error_rate` 0.3 spike left checkout's and inventory's `error_rate` alerts
 resolved at their peaks (28% and 27%) and critical. Resuming the load resolved both
 `traffic_drop` alerts after about 8 minutes.
+
+### Part 3a: alerts API and links (done)
+
+Part 3 is split in two: 3a reads alerts, 3b adds the per-service threshold overrides.
+
+- **Code:** `api/alerts.py`, `services/alert.py` (`AlertService`, read-only; `READ`, so every
+  role) and `detection/links.py` (pure link builder).
+- **Routes:** `GET /api/v1/alerts` (filters `state`, `application_id`, `service_id`, `rule`;
+  paginated) and `GET /api/v1/alerts/{id}`, which adds `evidence`. Both are in
+  `test_tenant_isolation.py`'s `CASES`; "list alerts" is in `test_permissions.py`. No new
+  permission, so the permissions table is unchanged.
+- **Order:** `started_at desc, id desc`. Alerts have no `created_at`: one is created when it
+  fires.
+- **Filters on unknown ids return an empty page**, not 404: they reveal nothing, and there is
+  no parent to look up for `rule` or `state`.
+- **Links use new settings**, `GRAFANA_PUBLIC_URL` and `PROMETHEUS_PUBLIC_URL`, because
+  `PROMETHEUS_URL` is the in-cluster address (`http://prometheus:9090`) the worker queries and a
+  browser can't open. The plan named `GRAFANA_URL` and `PROMETHEUS_URL`.
+- **Links:** `dashboard`, `explore` (the alert's PromQL), `prometheus` (the same in the
+  Prometheus UI, an addition to the plan) and `traces` (TraceQL in Explore; `null` for
+  `missing_heartbeat` and `traffic_drop`). The range is 15 minutes before `started_at` to
+  `resolved_at` or now, and never shorter than 15 minutes.
+- **Trace queries:** `error_rate` searches the service's server spans with error status,
+  `latency_p95` server spans slower than the threshold, and `dependency_failure` the service's
+  client spans to `server.address = <dependency>` with error status. Checked: Tempo accepts all
+  three, and the sample app's client span carries `server.address` and error status on a 500.
+- **Not verified:** opening the Grafana links in a browser.

@@ -42,6 +42,36 @@ yet. The next cycle retries.
 
 ## 2. Look at the alerts
 
+Through the API, as any member of the organization (the seed's `dev-alice` here):
+
+```bash
+H=(-H 'X-User-ID: dev-alice' -H 'X-Organization-ID: 00000000-0000-4000-8000-000000000001')
+curl -s "http://localhost:8000/api/v1/alerts?state=firing" "${H[@]}" | python3 -m json.tool
+curl -s "http://localhost:8000/api/v1/alerts/<alert id>" "${H[@]}" | python3 -m json.tool
+```
+
+`GET /api/v1/alerts` is paginated (`limit`, `offset`), newest first, and filters by `state`
+(`firing`, `resolved`), `application_id`, `service_id` and `rule`. Each alert carries the
+`summary` sentence, the worst `observed_value`, the `threshold`, the `window_seconds` and the
+exact PromQL in `query`. `GET /api/v1/alerts/{id}` adds `evidence`: the numbers and data
+points the decision was based on.
+
+Every alert also has `links`, all over the same range: from 15 minutes before it started to
+when it resolved, or now while it is firing.
+
+| Link | Opens |
+|---|---|
+| `dashboard` | The Service overview dashboard for that service and environment |
+| `explore` | The alert's PromQL in Grafana Explore |
+| `prometheus` | The same PromQL in the Prometheus UI |
+| `traces` | A Tempo search for example requests: server errors (`error_rate`), requests slower than the threshold (`latency_p95`), or failed calls to the dependency (`dependency_failure`). `null` for `missing_heartbeat` and `traffic_drop`, which have no failing requests to show |
+
+The links use `GRAFANA_PUBLIC_URL` and `PROMETHEUS_PUBLIC_URL` (defaults
+`http://localhost:3000` and `http://localhost:9090`), the addresses your browser uses. Set them
+in `.env` if you reach Grafana or Prometheus elsewhere.
+
+Or straight from the database:
+
 ```bash
 docker compose exec postgres psql -U sentinel -d sentinel -c "
   select s.name as service, a.rule, a.dependency, a.state, a.severity,
@@ -51,10 +81,6 @@ docker compose exec postgres psql -U sentinel -d sentinel -c "
 ```
 
 (Use your `POSTGRES_USER` and `POSTGRES_DB` if you changed them in `.env`.)
-
-Each alert also stores the `summary` sentence, the `threshold`, the `window_seconds`, the exact
-PromQL in `query`, and in `evidence` the data points the decision was based on. You can paste
-the query into Prometheus (http://localhost:9090) or Grafana Explore to see the same numbers.
 
 ## 3. Cause failures and watch them
 

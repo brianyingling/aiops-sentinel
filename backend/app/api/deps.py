@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from ..database.session import get_db
 from ..services import (
+    AlertService,
     ApplicationService,
     IncidentService,
     MemberService,
@@ -16,6 +17,10 @@ from ..tenants.context import Context
 
 # Organization-scoped services get the caller's context (tenant + role) and enforce permissions
 # themselves. FastAPI resolves Context once per request, so routes and services share it.
+
+
+def get_alert_service(ctx: Context, db: Session = Depends(get_db)) -> AlertService:
+    return AlertService(db, ctx)
 
 
 def get_application_service(ctx: Context, db: Session = Depends(get_db)) -> ApplicationService:
@@ -43,6 +48,7 @@ def get_organization_service(db: Session = Depends(get_db)) -> OrganizationServi
     return OrganizationService(db)
 
 
+AlertServiceDep = Annotated[AlertService, Depends(get_alert_service)]
 ApplicationServiceDep = Annotated[ApplicationService, Depends(get_application_service)]
 IncidentServiceDep = Annotated[IncidentService, Depends(get_incident_service)]
 MemberServiceDep = Annotated[MemberService, Depends(get_member_service)]
