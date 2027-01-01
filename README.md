@@ -64,7 +64,7 @@ writes, tenant isolation, remediation decisions and error cases), see
 | Owner of Other Org, for cross-tenant checks | `dev-outsider` |
 | Project `Storefront` (Demo Org) | `00000000-0000-4000-8000-000000000011` |
 | Application `checkout-api` (in Storefront) | `00000000-0000-4000-8000-000000000101` |
-| Services of `checkout-api` | `checkout-api` `…000111`, `checkout-worker` `…000112` |
+| Services of `checkout-api` | `checkout-api` `…000111`, `checkout-worker` `…000112` (sends no telemetry), `inventory-api` `…000113` |
 | Incident on `checkout-api` | `00000000-0000-4000-8000-000000000201` |
 | Pending remediation, to approve as `dev-approver` | `00000000-0000-4000-8000-000000000301` |
 | Pending remediation, to approve as `dev-owner` | `00000000-0000-4000-8000-000000000302` |
@@ -99,6 +99,10 @@ over, run `docker compose down -v`, then `up` and seed again.
   (logs and traces link to each other) and a Service overview dashboard: rate, errors,
   p50/p95/p99, dependency latency, CPU, memory, logs and error traces for one service. How to
   read it: [`docs/observability/grafana.md`](docs/observability/grafana.md). See [`docs/observability/sample-app-telemetry.md`](docs/observability/sample-app-telemetry.md).
+- Deterministic detection (no LLM): a `detector` service evaluates error-rate, p95-latency,
+  traffic-drop, missing-heartbeat and dependency-failure rules against Prometheus every minute
+  and opens and resolves alerts. How to watch it:
+  [`docs/observability/detection.md`](docs/observability/detection.md).
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
 - A deterministic remediation allowlist. No arbitrary shell execution.
 
@@ -145,6 +149,9 @@ This is a scaffold, not a production-ready SaaS. Before production:
 - Add authentication to Prometheus, Loki and Tempo and restrict their network exposure.
 - Separate tenants in Loki and Tempo (`X-Scope-OrgID`), set by the ingestion gateway from the
   sender's credential. Today both run single-tenant.
+- Match detection to telemetry by the ingestion tenant. Today the detector finds a service's
+  metrics by service name and environment only, so two organizations that register the same
+  name in the same environment alert on each other's metrics.
 - Add tests, tracing, structured logging, backups, and deployment hardening.
 
 ## API

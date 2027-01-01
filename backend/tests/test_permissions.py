@@ -8,17 +8,28 @@ from fastapi.testclient import TestClient
 from app.database.models import RemediationAction, Role
 from app.database.session import SessionLocal
 from app.main import app
-from app.tenants.permissions import ROLE_PERMISSIONS, Permission
+from app.tenants.permissions import ROLE_PERMISSIONS, SYSTEM_PERMISSIONS, Permission
 from tests.conftest import as_tenant, create_app, project_id
 
 DOC = Path(__file__).resolve().parents[2] / "docs" / "architecture" / "permissions.md"
 
 
-def _documented_table() -> dict[Role, set[Permission]]:
-    """Parse the permission table in docs/architecture/permissions.md."""
+def _table_after(header_prefix: str) -> list[str]:
+    """The lines of the Markdown table whose header starts with `header_prefix`."""
     lines = DOC.read_text().splitlines()
-    header = next(line for line in lines if line.startswith("| Permission |"))
-    roles = [Role(c.strip()) for c in header.strip("|").split("|")[2:]]
+    start = next(i for i, line in enumerate(lines) if line.startswith(header_prefix))
+    table = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        table.append(line)
+    return table
+
+
+def _documented_table() -> dict[Role, set[Permission]]:
+    """Parse the role permission table in docs/architecture/permissions.md."""
+    lines = _table_after("| Permission | What it allows |")
+    roles = [Role(c.strip()) for c in lines[0].strip("|").split("|")[2:]]
     table: dict[Role, set[Permission]] = {r: set() for r in roles}
     for line in lines:
         m = re.match(r"^\| `(\w+)` \|", line)
@@ -37,8 +48,16 @@ DOCUMENTED = _documented_table()
 def test_code_matches_documented_permission_table():
     assert set(DOCUMENTED) == set(Role), "every role needs a column in the doc"
     documented_permissions = set().union(*DOCUMENTED.values())
-    assert documented_permissions == set(Permission), "every permission needs a row in the doc"
+    assert documented_permissions == set(Permission) - SYSTEM_PERMISSIONS, "every permission needs a row in the doc"
     assert {r: set(p) for r, p in ROLE_PERMISSIONS.items()} == DOCUMENTED
+
+
+def test_system_permissions_are_documented_and_held_by_no_role():
+    rows = _table_after("| System permission |")
+    documented = {Permission(m.group(1)) for line in rows if (m := re.match(r"^\| `(\w+)` \|", line))}
+    assert documented == SYSTEM_PERMISSIONS
+    for role, permissions in ROLE_PERMISSIONS.items():
+        assert not permissions & SYSTEM_PERMISSIONS, f"{role} holds a system-only permission"
 
 
 # --- every role x every action, through the API ------------------------------------
@@ -156,7 +175,8 @@ def test_role_can_perform_action_iff_documented(org, role, action):
 
 
 def test_every_permission_is_exercised():
-    assert {p for p, _ in ACTIONS.values()} == set(Permission)
+    # System permissions have no API action by design; test_detection_worker.py covers them.
+    assert {p for p, _ in ACTIONS.values()} == set(Permission) - SYSTEM_PERMISSIONS
 
 
 # --- member management rules ---------------------------------------------------------

@@ -284,3 +284,11 @@ def test_queries_are_scoped_to_the_service(rule):
 @pytest.mark.parametrize("rule", default_rules(), ids=lambda r: r.rule.value)
 def test_no_data_never_breaches(rule):
     assert not any(f.breached for f in rule.evaluate({}, NOW, SEL))
+
+
+def test_traffic_drop_without_baseline_is_clear_once_traffic_flows():
+    # Traffic is back after a long outage: the previous hour is empty, the last 10 minutes aren't.
+    # Without this, a firing traffic_drop alert would be held until the baseline refilled.
+    for data in (traffic(300, 300, baseline_minutes=5), traffic(0, 300)):
+        f = only(TrafficDrop().evaluate(data, NOW, SEL))
+        assert f.status is Status.CLEAR and "no drop" in f.summary

@@ -3,8 +3,8 @@ from typing import Any
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from ..tenants.models import RequestContext
-from ..tenants.permissions import Permission, has_permission
+from ..tenants.models import RequestContext, SystemContext
+from ..tenants.permissions import Permission
 from .errors import ForbiddenError
 
 
@@ -29,10 +29,11 @@ class TenantService(BaseService):
     """A service acting for one caller in one organization.
 
     The tenant always comes from the caller's context, never from arguments, and every public
-    method must call `self._require(...)` before touching data.
+    method must call `self._require(...)` before touching data. The context is a member's
+    RequestContext or, for background work, a SystemContext with an explicit permission set.
     """
 
-    def __init__(self, db: Session, ctx: RequestContext):
+    def __init__(self, db: Session, ctx: RequestContext | SystemContext):
         super().__init__(db)
         self.ctx = ctx
 
@@ -41,5 +42,5 @@ class TenantService(BaseService):
         return self.ctx.tenant_id
 
     def _require(self, permission: Permission) -> None:
-        if not has_permission(self.ctx.role, permission):
-            raise ForbiddenError(f"Your role ({self.ctx.role.value}) does not allow this action")
+        if not self.ctx.allows(permission):
+            raise ForbiddenError(self.ctx.denial())
