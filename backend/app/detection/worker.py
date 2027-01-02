@@ -7,9 +7,11 @@ Each cycle, for every organization with registered services, acting as that orga
 SystemContext.detector():
 
 1. list its services, with the identity their telemetry carries (name and environment);
-2. run each rule's range queries against Prometheus (PROMETHEUS_URL);
-3. evaluate the rules (pure, rules.py);
-4. record the findings: DetectionService advances the hysteresis and opens, updates, holds or
+2. apply each service's detection settings (settings.py): skip disabled rules, resolving their
+   firing alerts, and use the overridden parameters;
+3. run each rule's range queries against Prometheus (PROMETHEUS_URL);
+4. evaluate the rules (pure, rules.py);
+5. record the findings: DetectionService advances the hysteresis and opens, updates, holds or
    resolves alerts.
 
 If a rule's data can't be fetched, that rule is skipped for that service and nothing it owns
@@ -46,6 +48,7 @@ from ..tenants.models import SystemContext
 from .hysteresis import Transition
 from .rules import QuerySpec, Rule, default_rules, selector
 from .series import Series, from_prometheus_matrix
+from .settings import rules_for
 
 log = logging.getLogger("sentinel.detector")
 
@@ -141,12 +144,32 @@ def run_cycle(
 
     for tenant_id in list(tenant_ids) if tenant_ids is not None else tenants_with_services(db):
         detection = DetectionService(db, SystemContext.detector(tenant_id))
+        stored = detection.rule_settings()
+
+        def note(service_name: str, outcomes) -> None:
+            for outcome in outcomes:
+                if outcome.transition is not Transition.NONE:
+                    report.transitions.append(
+                        {
+                            "tenant_id": tenant_id,
+                            "service": service_name,
+                            "rule": outcome.rule.value,
+                            "dependency": outcome.dependency,
+                            "transition": outcome.transition.value,
+                            "alert_id": outcome.alert_id,
+                        }
+                    )
+
         for service in detection.monitored_services():
             report.services += 1
             sel = selector(service.name, service.environment)
+            chosen = rules_for(rules, stored.get(service.service_id, {}))
+            report.errors.extend(f"{service.name} {error}" for error in chosen.errors)
             try:
+                for disabled in chosen.disabled:
+                    note(service.name, detection.disable(service, disabled, evaluated_at))
                 last_seen_at = detection.last_seen_at(service.service_id)
-                for rule in rules:
+                for rule in chosen.active:
                     try:
                         data = {name: fetch(spec) for name, spec in rule.queries(sel).items()}
                     except PrometheusUnavailable:
@@ -155,18 +178,7 @@ def run_cycle(
                         report.errors.append(f"{service.name} {rule.rule.value}: {exc}")
                         continue
                     findings = rule.evaluate(data, end, sel, last_seen_at=last_seen_at)
-                    for outcome in detection.record(service, rule.rule, findings, evaluated_at):
-                        if outcome.transition is not Transition.NONE:
-                            report.transitions.append(
-                                {
-                                    "tenant_id": tenant_id,
-                                    "service": service.name,
-                                    "rule": outcome.rule.value,
-                                    "dependency": outcome.dependency,
-                                    "transition": outcome.transition.value,
-                                    "alert_id": outcome.alert_id,
-                                }
-                            )
+                    note(service.name, detection.record(service, rule.rule, findings, evaluated_at))
             except PrometheusUnavailable as exc:
                 db.rollback()
                 report.errors.append(f"{exc}; skipped the rest of the cycle")

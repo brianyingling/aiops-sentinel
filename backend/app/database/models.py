@@ -300,3 +300,29 @@ class DetectionTrack(Base):
         ),
         UniqueConstraint("tenant_id", "service_id", "rule", "dependency"),
     )
+
+
+class DetectionSetting(Base):
+    """One service's settings for one rule (app/detection/settings.py): whether it runs and the
+    parameters that differ from the defaults. `params` holds only overrides, so parameters left
+    alone follow the defaults in code. No row means the rule runs with its defaults.
+    """
+
+    __tablename__ = "detection_settings"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"), index=True)
+    application_id: Mapped[str] = mapped_column(String(36), index=True)
+    service_id: Mapped[str] = mapped_column(String(36), index=True)
+    rule: Mapped[AlertRule] = mapped_column(_str_enum(AlertRule, "alert_rule", 40))
+    enabled: Mapped[bool] = mapped_column(default=True)
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "application_id", "service_id"],
+            ["services.tenant_id", "services.application_id", "services.id"],
+            name="fk_detection_settings_tenant_application_service",
+        ),
+        UniqueConstraint("tenant_id", "service_id", "rule"),
+    )

@@ -81,7 +81,17 @@ def org():
     incident_id = client.post("/api/v1/incidents", json={"application_id": app_id, "title": "t"}, headers=owner).json()[
         "id"
     ]
-    return {"client": client, "headers": headers, "org_id": org_id, "app_id": app_id, "incident_id": incident_id}
+    service_id = client.post(f"/api/v1/applications/{app_id}/services", json={"name": "svc"}, headers=owner).json()[
+        "id"
+    ]
+    return {
+        "client": client,
+        "headers": headers,
+        "org_id": org_id,
+        "app_id": app_id,
+        "service_id": service_id,
+        "incident_id": incident_id,
+    }
 
 
 def _pending_action(org) -> str:
@@ -115,6 +125,18 @@ ACTIONS = {
     "list incidents": (Permission.READ, lambda o, h: o["client"].get("/api/v1/incidents", headers=h)),
     "list members": (Permission.READ, lambda o, h: o["client"].get("/api/v1/members", headers=h)),
     "list alerts": (Permission.READ, lambda o, h: o["client"].get("/api/v1/alerts", headers=h)),
+    "view detection settings": (
+        Permission.READ,
+        lambda o, h: o["client"].get(
+            f"/api/v1/applications/{o['app_id']}/services/{o['service_id']}/detection", headers=h
+        ),
+    ),
+    "change detection settings": (
+        Permission.MANAGE_RESOURCES,
+        lambda o, h: o["client"].put(
+            f"/api/v1/applications/{o['app_id']}/services/{o['service_id']}/detection", json={}, headers=h
+        ),
+    ),
     "create project": (
         Permission.MANAGE_RESOURCES,
         lambda o, h: o["client"].post("/api/v1/projects", json={"name": _uniq()}, headers=h),

@@ -102,7 +102,8 @@ over, run `docker compose down -v`, then `up` and seed again.
 - Deterministic detection (no LLM): a `detector` service evaluates error-rate, p95-latency,
   traffic-drop, missing-heartbeat and dependency-failure rules against Prometheus every minute
   and opens and resolves alerts. `GET /api/v1/alerts` lists them, each with links to its
-  dashboard, query and traces in Grafana. How to watch it:
+  dashboard, query and traces in Grafana. Thresholds can be changed, and rules turned off, per
+  service (`PUT .../services/{id}/detection`). How to watch and tune it:
   [`docs/observability/detection.md`](docs/observability/detection.md).
 - LangGraph workflow skeleton that investigates, plans, and pauses for approval.
 - A deterministic remediation allowlist. No arbitrary shell execution.
