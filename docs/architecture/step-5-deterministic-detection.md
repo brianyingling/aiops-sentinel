@@ -1,6 +1,6 @@
 # Step 5 plan: deterministic detection
 
-Status: **in progress.** Parts 1 (alert model and rule engine), 2 (detection worker) and 3a (alerts API and links) are done; see "Progress" at the end. This is the plan for roadmap Step 5 in
+Status: **in progress.** Parts 1 (alert model and rule engine), 2 (detection worker) and 3 (alerts API, links and per-service settings) are done; see "Progress" at the end. This is the plan for roadmap Step 5 in
 [`AIOps_Sentinel_Roadmap_Updated.md`](../AIOps_Sentinel_Roadmap_Updated.md). It builds on the
 telemetry from [Step 3](step-3-instrumented-sample-api.md) and the backends from
 [Step 4](step-4-observability-backends.md).
@@ -316,3 +316,29 @@ Part 3 is split in two: 3a reads alerts, 3b adds the per-service threshold overr
   client spans to `server.address = <dependency>` with error status. Checked: Tempo accepts all
   three, and the sample app's client span carries `server.address` and error status on a 500.
 - **Not verified:** opening the Grafana links in a browser.
+
+### Part 3b: per-service detection settings (done)
+
+- **Code:** `detection/settings.py` (pure: one Pydantic model per rule, and `rules_for`, which
+  applies a service's stored settings to the base rules), `services/detection_settings.py`
+  (the API side), `DetectionService.rule_settings()` and `disable()` (the worker side).
+- **Schema:** migration `0007` adds `detection_settings`, one row per (tenant, service, rule):
+  `enabled`, `params` (overrides only), `updated_at`, `updated_by`. Composite tenant FK to
+  `services`; rule check constraint tested in `tests/test_detection_settings.py`.
+- **Routes:** `GET` (`read`) and `PUT` (`manage_resources`)
+  `/api/v1/applications/{id}/services/{service_id}/detection`. The plan had `manage_resources`
+  for both; reading is `read`, like every other view of the organization. Both are in the
+  isolation `CASES` and the permission actions.
+- **`PUT` replaces** every rule's settings; `{}` resets. Every rule gets a row, so the last
+  change's author is kept after a reset. `GET` shows `enabled`, `effective`, `defaults` and
+  `overrides` per rule.
+- **Editable parameters** are every rule parameter except `latency_p95.quantile` (the rule is
+  p95 by name). Bounds: ratios in (0, 1); windows whole minutes, 1–60 min (traffic-drop
+  baseline 10 min–6 h); checks between parameters run on the effective values
+  (`recent_seconds < baseline_seconds`, `lookback_seconds > timeout_seconds`).
+- **`enabled`** (an addition to the plan): a disabled rule isn't queried or evaluated, and at
+  the next cycle its firing alerts resolve, with the summary saying so, and its counters reset.
+  Otherwise nothing would ever resolve them.
+- **The worker** loads a tenant's settings in one query per cycle. New values apply at the
+  next cycle without resetting the hysteresis counts. A stored override that no longer
+  validates falls back to that rule's defaults and is reported in the cycle's `errors`.

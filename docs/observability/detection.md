@@ -129,7 +129,57 @@ traffic returns. So if you stop the load script and the chaos at the same time, 
 firing until you send traffic again. This is deliberate: an outage shouldn't look like a
 recovery.
 
-## 5. Troubleshooting
+## 5. Change a service's thresholds
+
+Each service can override the rules' defaults or turn rules off. Owners, admins and engineers
+can change the settings (`manage_resources`); every member can read them. With the seed's ids:
+
+```bash
+H=(-H 'X-User-ID: dev-alice' -H 'X-Organization-ID: 00000000-0000-4000-8000-000000000001')
+URL=http://localhost:8000/api/v1/applications/00000000-0000-4000-8000-000000000101/services/00000000-0000-4000-8000-000000000111/detection
+
+curl -s "$URL" "${H[@]}" | python3 -m json.tool      # effective values, defaults, overrides
+
+# checkout-api: alert on p95 only above 1 s, and on errors above 10% in a 10-minute window.
+curl -s -X PUT "$URL" "${H[@]}" -H 'Content-Type: application/json' -d '{
+  "latency_p95": {"threshold_seconds": 1.0},
+  "error_rate": {"threshold": 0.10, "window_seconds": 600}
+}' | python3 -m json.tool
+
+# Back to the defaults.
+curl -s -X PUT "$URL" "${H[@]}" -H 'Content-Type: application/json' -d '{}'
+```
+
+(Check the service id with `GET /api/v1/applications/<id>/services`. The seed's ids are in
+the README.)
+
+- **`PUT` replaces all the settings.** A rule or parameter left out goes back to its default,
+  so read with `GET`, change what you need and send it back.
+- **Only overrides are stored.** A parameter you never set follows the default, including when
+  the default changes in a later release.
+- **Turn a rule off** with `{"traffic_drop": {"enabled": false}}`, e.g. for a batch worker with
+  no steady traffic. At the next cycle, its firing alerts for that service resolve, with
+  "Resolved because the rule was disabled for this service." at the end of the summary. When
+  you turn it back on it starts counting from zero.
+- **Changes apply at the next cycle**, within a minute. A new threshold doesn't reset the
+  breach and clear counts.
+- **Validation** rejects (422, nothing changes) unknown rules or parameters, ratios outside
+  0–1, windows that aren't whole minutes or are longer than an hour (6 hours for the
+  traffic-drop baseline), `recent_seconds` not shorter than `baseline_seconds`, and
+  `lookback_seconds` not longer than `timeout_seconds`.
+
+| Rule | Parameters |
+|---|---|
+| `error_rate` | `threshold` (0.05), `min_requests` (20), `window_seconds` (300), `critical_multiplier` (4) |
+| `latency_p95` | `threshold_seconds` (0.5), `min_requests` (20), `window_seconds` (300) |
+| `traffic_drop` | `drop_ratio` (0.5), `recent_seconds` (600), `baseline_seconds` (3600), `min_baseline_rps` (0.1) |
+| `missing_heartbeat` | `timeout_seconds` (120), `lookback_seconds` (600) |
+| `dependency_failure` | `threshold` (0.1), `min_calls` (20), `window_seconds` (300) |
+
+If a stored override stops validating after an upgrade, the detector uses that rule's defaults
+and logs `stored settings are invalid` in each cycle's `errors` until you fix it with a `PUT`.
+
+## 6. Troubleshooting
 
 - **No alerts, and `"services": 0`:** the seed hasn't run in this database. Run it.
 - **`"services": 3` but nothing fires:** check that the sample app is sending metrics. In

@@ -82,6 +82,7 @@ def _snapshot(world) -> dict:
         "incidents": get("/api/v1/incidents"),
         "members": get("/api/v1/members"),
         # Without links: a firing alert's links end at "now", so they change between calls.
+        "detection": get(f"/api/v1/applications/{ids['application_id']}/services/{ids['service_id']}/detection"),
         "alerts": [{k: v for k, v in a.items() if k != "links"} for a in get("/api/v1/alerts")["items"]],
         "action_status": _action_status(ids["action_id"]),
     }
@@ -121,6 +122,11 @@ CASES = {
     ("POST", "/api/v1/members"): ("create", lambda ids: {"user": f"m-{uuid.uuid4()}", "role": "viewer"}),
     ("PATCH", "/api/v1/members/{user_id}"): ("path", {"role": "owner"}),
     ("DELETE", "/api/v1/members/{user_id}"): ("path", None),
+    ("GET", "/api/v1/applications/{application_id}/services/{service_id}/detection"): ("path", None),
+    ("PUT", "/api/v1/applications/{application_id}/services/{service_id}/detection"): (
+        "path",
+        {"error_rate": {"enabled": False}},
+    ),
     ("GET", "/api/v1/alerts"): ("list", "alert_id"),
     ("GET", "/api/v1/alerts/{alert_id}"): ("path", None),
 }

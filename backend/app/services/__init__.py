@@ -1,5 +1,6 @@
 from .alert import AlertService, AlertView
 from .application import ApplicationService
+from .detection_settings import DetectionSettingsService
 from .errors import ConflictError, ForbiddenError, NotFoundError, ServiceError
 from .incident import IncidentService
 from .member import MemberService
@@ -13,6 +14,7 @@ __all__ = [
     "AlertView",
     "ApplicationService",
     "ConflictError",
+    "DetectionSettingsService",
     "ForbiddenError",
     "IncidentService",
     "MemberService",

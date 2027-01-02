@@ -4,6 +4,14 @@ from typing import Any, Generic, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .database.models import AlertRule, AlertSeverity, AlertState, Environment, Role
+from .detection.settings import (
+    DependencyFailureSettings,
+    ErrorRateSettings,
+    LatencyP95Settings,
+    MissingHeartbeatSettings,
+    RuleSettings,
+    TrafficDropSettings,
+)
 
 T = TypeVar("T")
 
@@ -148,3 +156,35 @@ class AlertOut(BaseModel):
 
 class AlertDetailOut(AlertOut):
     evidence: dict[str, Any] = Field(description="The numbers and data points behind observed_value")
+
+
+class DetectionSettingsIn(BaseModel):
+    """A service's complete detection settings. PUT replaces them all: a rule left out, and any
+    parameter left out, goes back to its default, so `{}` resets everything."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    error_rate: ErrorRateSettings | None = None
+    latency_p95: LatencyP95Settings | None = None
+    traffic_drop: TrafficDropSettings | None = None
+    missing_heartbeat: MissingHeartbeatSettings | None = None
+    dependency_failure: DependencyFailureSettings | None = None
+
+    def by_rule(self) -> dict[AlertRule, RuleSettings]:
+        return {AlertRule(name): value for name in type(self).model_fields if (value := getattr(self, name))}
+
+
+class RuleSettingsOut(BaseModel):
+    enabled: bool
+    effective: dict[str, float | int] = Field(description="What the detector uses: defaults with overrides applied")
+    defaults: dict[str, float | int]
+    overrides: dict[str, float | int]
+
+
+class DetectionSettingsOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    service_id: str
+    rules: dict[AlertRule, RuleSettingsOut]
+    updated_at: datetime | None = Field(description="Null until the settings are first changed")
+    updated_by: str | None = Field(description="User id of the last change")

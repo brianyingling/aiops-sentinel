@@ -2,8 +2,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from ..schemas import ApplicationCreate, ApplicationOut, Page, ServiceCreate, ServiceOut
-from .deps import ApplicationServiceDep
+from ..schemas import (
+    ApplicationCreate,
+    ApplicationOut,
+    DetectionSettingsIn,
+    DetectionSettingsOut,
+    Page,
+    ServiceCreate,
+    ServiceOut,
+)
+from .deps import ApplicationServiceDep, DetectionSettingsServiceDep
 from .pagination import Pagination
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -38,3 +46,15 @@ def create_service(application_id: str, payload: ServiceCreate, service: Applica
 def list_services(application_id: str, page: Pagination, service: ApplicationServiceDep):
     items, total = service.list_services(application_id, page.limit, page.offset)
     return Page(items=items, total=total, limit=page.limit, offset=page.offset)
+
+
+@router.get("/{application_id}/services/{service_id}/detection", response_model=DetectionSettingsOut)
+def get_detection_settings(application_id: str, service_id: str, service: DetectionSettingsServiceDep):
+    return service.get(application_id, service_id)
+
+
+@router.put("/{application_id}/services/{service_id}/detection", response_model=DetectionSettingsOut)
+def replace_detection_settings(
+    application_id: str, service_id: str, payload: DetectionSettingsIn, service: DetectionSettingsServiceDep
+):
+    return service.replace(application_id, service_id, payload.by_rule())

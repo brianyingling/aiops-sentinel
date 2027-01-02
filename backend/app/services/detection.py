@@ -18,9 +18,10 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..database.models import Alert, AlertRule, AlertState, Application, DetectionTrack, Service
+from ..database.models import Alert, AlertRule, AlertState, Application, DetectionSetting, DetectionTrack, Service
 from ..detection.hysteresis import TrackState, Transition, step
 from ..detection.rules import Finding, Status
+from ..detection.settings import StoredSetting
 from ..tenants.permissions import Permission
 from .base import TenantService
 
@@ -80,6 +81,44 @@ class DetectionService(TenantService):
             .order_by(Service.name, Service.id)
         )
         return [MonitoredService(sid, aid, name, str(env)) for sid, aid, name, env in rows]
+
+    def rule_settings(self) -> dict[str, dict[AlertRule, StoredSetting]]:
+        """Every service's stored detection settings, by service id, in one query."""
+        self._require(Permission.READ)
+        settings: dict[str, dict[AlertRule, StoredSetting]] = {}
+        for row in self.db.scalars(select(DetectionSetting).where(DetectionSetting.tenant_id == self.tenant_id)):
+            settings.setdefault(row.service_id, {})[row.rule] = StoredSetting(row.enabled, dict(row.params or {}))
+        return settings
+
+    def disable(self, service: MonitoredService, rule: AlertRule, now: datetime) -> list[Outcome]:
+        """The rule is turned off for this service: resolve its firing alerts and reset its
+        counters, and commit. Nothing would evaluate those alerts again, so left alone they would
+        stay open forever. `last_seen_at` is kept for when the rule comes back.
+        """
+        self._require(Permission.RECORD_DETECTIONS)
+        outcomes = []
+        for alert in self.db.scalars(
+            select(Alert).where(
+                Alert.tenant_id == self.tenant_id,
+                Alert.service_id == service.service_id,
+                Alert.rule == rule,
+                Alert.state == AlertState.FIRING,
+            )
+        ):
+            alert.state, alert.resolved_at, alert.last_evaluated_at = AlertState.RESOLVED, now, now
+            alert.data_missing_since = None
+            alert.summary = f"{alert.summary} Resolved because the rule was disabled for this service."
+            outcomes.append(Outcome(rule, alert.dependency, Transition.RESOLVE, alert.id))
+        for track in self.db.scalars(
+            select(DetectionTrack).where(
+                DetectionTrack.tenant_id == self.tenant_id,
+                DetectionTrack.service_id == service.service_id,
+                DetectionTrack.rule == rule,
+            )
+        ):
+            track.breaches = track.clears = 0
+        self.db.commit()
+        return outcomes
 
     def last_seen_at(self, service_id: str) -> float | None:
         """When the service last reported telemetry, as remembered from earlier cycles."""
